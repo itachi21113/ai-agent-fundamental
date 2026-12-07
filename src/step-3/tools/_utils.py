@@ -6,17 +6,20 @@ import json
 import math
 from dataclasses import dataclass
 from typing import Any
-from urllib import error as urllib_error
-from urllib import request as urllib_request
+
+import httpx
 
 
-@dataclass(frozen=True)
-class HttpRequestError(Exception):
+@dataclass
+class HttpRequestError(httpx.HTTPError):
     """Sanitized HTTP or transport failure without exposing secrets or URLs."""
 
-    kind: str  # "network" | "http" | "invalid_json"
+    kind: str  # "network" | "timeout" | "http" | "invalid_json"
     message: str
     status_code: int | None = None
+
+    def __post_init__(self) -> None:
+        httpx.HTTPError.__init__(self, self.message)
 
 
 def error_response(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -48,36 +51,34 @@ def request_json(
     timeout: float = 10.0,
 ) -> dict[str, Any]:
     """Perform an HTTP request and parse a JSON object response safely."""
-    body_bytes: bytes | None = None
-    req_headers = dict(headers or {})
-    if json_body is not None:
-        body_bytes = json.dumps(json_body).encode("utf-8")
-        req_headers.setdefault("Content-Type", "application/json")
-
-    req = urllib_request.Request(
-        url=url,
-        data=body_bytes,
-        headers=req_headers,
-        method=method,
-    )
-
     try:
-        with urllib_request.urlopen(req, timeout=timeout) as response:
-            raw_bytes = response.read()
-    except urllib_error.HTTPError as exc:
+        response = httpx.request(
+            method,
+            url,
+            headers=headers,
+            json=json_body,
+            timeout=timeout,
+        )
+        response.raise_for_status()
+    except httpx.TimeoutException:
+        raise HttpRequestError(
+            kind="timeout",
+            message="External service request timed out.",
+        ) from None
+    except httpx.HTTPStatusError as exc:
         raise HttpRequestError(
             kind="http",
-            status_code=exc.code,
-            message=f"External API returned HTTP {exc.code}.",
+            status_code=exc.response.status_code,
+            message=f"External API returned HTTP {exc.response.status_code}.",
         ) from None
-    except (urllib_error.URLError, TimeoutError, OSError):
+    except httpx.RequestError:
         raise HttpRequestError(
             kind="network",
             message="Failed to reach external service.",
         ) from None
 
     try:
-        decoded = json.loads(raw_bytes.decode("utf-8"))
+        decoded = response.json()
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise HttpRequestError(
             kind="invalid_json",

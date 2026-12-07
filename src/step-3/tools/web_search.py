@@ -19,7 +19,7 @@ _REQUEST_TIMEOUT_SECONDS = 15.0
 
 
 def _map_http_error(exc: HttpRequestError) -> dict[str, Any]:
-    if exc.kind == "network":
+    if exc.kind in {"network", "timeout"}:
         return error_response(
             "SEARCH_SERVICE_UNAVAILABLE",
             "Search service is currently unavailable.",

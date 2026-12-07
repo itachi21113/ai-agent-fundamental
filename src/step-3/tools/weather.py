@@ -69,7 +69,7 @@ def _validate_location(
 
 
 def _map_http_error(exc: HttpRequestError) -> dict[str, Any]:
-    if exc.kind == "network":
+    if exc.kind in {"network", "timeout"}:
         return error_response(
             "WEATHER_SERVICE_UNAVAILABLE",
             "Weather service is currently unavailable.",
