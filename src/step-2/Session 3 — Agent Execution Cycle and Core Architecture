@@ -1,0 +1,373 @@
+Session 3 — Agent Execution Cycle and Core Architecture
+
+1. Objective
+   Design the conceptual architecture of a tool-using AI research agent that can:
+
+- Research a topic using external sources.
+- Retrieve relevant information.
+- Perform calculations.
+- Compare findings.
+- Produce an evidence-supported recommendation.
+  This session focuses on architecture and execution mechanics. It does not implement production code or introduce agent frameworks.
+
+2. Thought–Action–Observation Cycle
+   An agent operates through an iterative feedback loop:
+   USER OBJECTIVE
+   |
+   v
+   THOUGHT
+   Interpret the objective
+   and choose what to do
+   |
+   v
+   ACTION
+   Produce an action request
+   |
+   v
+   EXECUTION
+   Runtime executes the action
+   |
+   v
+   OBSERVATION
+   Capture result or error
+   |
+   v
+   THOUGHT
+   Interpret the observation
+   and choose what happens next
+   |
+   +-----+------+
+   | |
+   v v
+   NEXT ACTION COMPLETE
+   | | + v
+   FINAL RESPONSE
+   Thought
+   The model interprets the objective and determines an appropriate next step. For example, it may decide that it needs current pricing information before comparing cloud providers.
+
+Thought–Action–Observation is an architectural description. An implementation should work with observable model outputs such as structured action requests, tool arguments, and tool results; it does not need to expose private chain-of-thought.
+Action
+An action is an operation the model requests the application to perform. Examples include searching the web, retrieving a page, querying a database, or calculating a value.
+
+An action request is not the same as execution. The model requests the operation; the application decides whether it is allowed and executes it.
+Observation
+An observation is the result returned by the execution environment. It may contain successful data, incomplete information, or an error.
+
+The observation is supplied back to the model as context for its next decision.
+Why the feedback loop matters
+The result of an action can change what the agent does next. If a provider's pricing page does not disclose a required cost, the agent may search for another official source, identify the missing assumption, or report that the price cannot be verified.
+
+This feedback-driven behavior distinguishes a dynamically directed agent from a system that simply follows one fixed sequence.
+ReAct
+ReAct means Reasoning and Acting. It describes a pattern in which a model alternates between deciding what to do and taking actions, using observations to inform subsequent decisions.
+
+The essential cycle is:
+
+- Reason about the current objective and available information.
+- Request an action.
+- Receive an observation.
+- Use that observation to decide what to do next.
+  An agent may complete its objective after one action cycle or require many cycles. The number of iterations alone does not determine whether a system is agentic.
+
+3. Core Agent Components
+   Component Responsibility
+   User input Supplies the objective and constraints
+   Instructions and context Define the agent's role, rules, task context, and operating constraints
+   LLM interface Sends context and tool definitions to the model and receives its response
+   Tool registry Describes available tools, their names, purposes, and argument schemas
+   Action selection The model selects a tool/action or returns a final response
+   Tool executor Validates requests, invokes the selected function, and captures results or errors
+   Environment External systems with which tools interact, such as websites, APIs, files, or databases
+   Observation handler Formats execution results or errors for the agent
+   Agent state Maintains relevant objective, progress, prior actions, findings, and observations
+   Execution controller / Agent Core Manages the loop, iteration limits, continuation, and termination
+   Final response Presents the result, recommendation, caveats, and supporting evidence
+
+Important responsibility boundaries
+
+1. The LLM decides what action to request.
+2. The Python runtime validates and executes the request.
+3. The runtime manages the execution loop and enforces limits.
+   The LLM does not automatically have access to the internet, filesystem, or database. The application supplies tools that provide those capabilities.
+   Tool registry versus tool executor
+
+- The tool registry is the catalogue of available capabilities and their descriptions/schemas.
+- The tool executor performs a selected capability after validating the request.
+  The model needs tool definitions before it can select an appropriate tool. The registry may be consulted by both the LLM interface and the executor; it does not have to be a separate service.
+
+4. Final High-Level Architecture
+   The following diagram shows the information flow and the feedback loop.
+   USER
+   |
+   | Objective and constraints
+   v
+   +----------------------+
+   | AGENT CORE |
+   | |
+   | Initialize context |
+   | Manage execution |
+   | Check limits |
+   | Control continuation|
+   +----------+-----------+
+   |
+   +--------------+----------------+
+   | |
+   v v
+   +--------------+ +--------------+
+   | AGENT STATE | | TOOL REGISTRY|
+   | | | |
+   | Objective | | Tool names |
+   | Progress | | Descriptions |
+   | Findings | | Schemas |
+   | Prior actions| +------+-------+
+   +------+-------+ |
+   | | Tool definitions
+   +---------------+---------------+
+   |
+   v
+   +----------------+
+   | LLM INTERFACE |
+   +--------+-------+
+   |
+   v
+   +----------------+
+   | LLM / GEMINI |
+   | |
+   | Interpret task |
+   | Select action |
+   | Or finish |
+   +--------+-------+
+   |
+   Action request or final answer
+   |
+   +-----------+-----------+
+   | |
+   v v
+   +--------------+ +--------------+
+   | TOOL EXECUTOR| | FINAL RESPONSE|
+   | | | |
+   | Validate | | Answer |
+   | Authorize | | Comparison |
+   | Execute | | Recommendation|
+   +------+-------+ +------+-------+
+   | |
+   v v
+   +--------------+ USER
+   | ENVIRONMENT |
+   | |
+   | Web / APIs |
+   | Documents |
+   | Calculator |
+   +------+-------+
+   |
+   | Result or error
+   v
+   +--------------+
+   | OBSERVATION |
+   | |
+   | Data |
+   | Status |
+   | Error details|
+   +------+-------+
+   |
+   v
+   +--------------+
+   | AGENT STATE |
+   +------+-------+
+   |
+   | Updated context
+   +-----------------------> LLM INTERFACE
+   The diagram is conceptual. In a small Python application, several of these responsibilities may be implemented by functions or modules in the same process rather than separate services.
+
+The runtime must also ensure that a final response is returned only after checking execution limits and any required validation. 5. Agent Execution Loop
+A simplified conceptual loop is:
+def run_agent(objective):
+state = initialize_state(objective)
+
+    for iteration in range(MAX_ITERATIONS):
+        response = call_llm(
+            context=state.context,
+            tools=tool_registry
+        )
+
+        if response.is_final_answer:
+            return response.final_answer
+
+        if response.contains_tool_call:
+            result = execute_and_validate(response.tool_call)
+            observation = format_observation(result)
+            state.add_observation(observation)
+            continue
+
+    return report_incomplete_execution(state)
+
+This is illustrative pseudocode, not production-ready code or a provider-specific API example.
+Execution sequence
+Step Operation Responsible component
+1 Receive objective Application
+2 Initialize instructions, context, and state Agent Core
+3 Provide context and tool definitions to model LLM interface
+4 Select action or final response LLM
+5 Validate and execute requested tool Tool executor
+6 Capture result or error Runtime
+7 Add observation to relevant state/context Agent Core
+8 Call model again with updated context LLM interface
+9 Continue or terminate Execution controller, informed by model response and runtime limits
+
+6. Agent State
+   State preserves information needed to continue the task coherently.
+
+For the cloud-provider research example, state could contain:
+State category Example
+Objective state Compare three providers for a specified workload
+Execution state Current iteration, completed actions, pending checks
+Information state Pricing sources, assumptions, extracted prices, calculations
+Error state Failed searches, unavailable pages, retry counts
+
+Example conceptual state:
+Objective:
+Compare monthly costs for three cloud providers.
+
+Completed:
+
+- Provider A: compute and storage prices collected.
+- Provider B: compute prices collected.
+- Provider C: official pricing page located.
+
+Missing:
+
+- Provider B storage price.
+- Provider C cost for the required workload.
+
+Previous actions:
+
+- Search official pricing pages.
+- Retrieve Provider A pricing page.
+- Retrieve Provider B pricing page.
+
+Current iteration:
+4
+For an initial implementation, conversation history and ordinary Python data structures can hold much of this state. A separate memory system is not required for this stage. 7. Execution Trace — Cloud Provider Comparison
+User objective
+Research three competing cloud providers, compare their monthly costs for a hypothetical workload, and recommend the most cost-effective option.
+
+Workload assumptions
+To make the comparison meaningful, the agent must establish or ask for workload assumptions. For this illustrative trace, assume the user has specified:
+
+- One continuously running virtual machine with a defined CPU/RAM profile.
+- A fixed amount of block storage.
+- A fixed monthly data-transfer allowance.
+- A monthly estimate using a consistent billing period.
+- A requirement to use published pricing and disclose exclusions.
+  The trace is illustrative. It does not assert real provider prices or a real-world cost winner.
+  Iteration Model decision Tool/action Observation Next decision
+  1 Identify three providers and locate authoritative pricing sources web_search for official pricing pages Official pricing pages for Providers A, B, and C are located Retrieve the relevant pricing details
+  2 Inspect Provider A's compute, storage, and transfer pricing read_page on Provider A's official pricing page Compute and storage rates are available; transfer pricing needs clarification Search the official documentation for the missing transfer rate
+  3 Investigate the missing Provider A transfer charge web_search restricted to Provider A's official documentation A relevant transfer-pricing explanation is found Collect Provider B's pricing
+  4 Retrieve Provider B's pricing read_page on Provider B's official pricing page Compute rate is available, but the selected storage tier is not clearly specified Search Provider B's storage documentation rather than estimating silently
+  5 Retrieve Provider B's storage rate web_search for Provider B's official storage pricing Storage price and billing unit are found Retrieve Provider C's pricing
+  6 Inspect Provider C's pricing read_page on Provider C's official pricing page Pricing is available, but the page presents multiple machine sizes Select the machine size matching the user's workload and verify its specification
+  7 Verify Provider C's matching machine size and billing unit read_page on the relevant official specification/pricing page Matching configuration and hourly rate are identified Calculate monthly costs using consistent assumptions
+  8 Calculate each provider's estimated monthly total calculator with the collected rates and workload assumptions Three estimated totals are produced, with excluded charges recorded Compare totals and check whether the comparison is sufficiently complete
+  9 Check whether any material cost category is missing Review collected evidence; retrieve an additional official rate if needed Required categories are covered, with some optional charges explicitly excluded Synthesize the comparison and disclose limitations
+  10 Produce the recommendation No additional tool required; synthesize verified observations Comparison and assumptions are ready Return final answer
+
+Why this is an agent execution trace
+The next action is influenced by observations:
+
+- Provider A's missing transfer rate causes an additional targeted search.
+- Provider B's ambiguous storage tier causes another investigation.
+- Provider C's multiple machine sizes require configuration matching before calculation.
+  The trace is not merely a fixed sequence of identical stages. It demonstrates how findings and missing information can change the model's next action.
+  Expected final response
+  The final response should include:
+- The workload assumptions.
+- The estimated monthly cost for each provider.
+- A comparable cost breakdown.
+- Sources for important prices.
+- Excluded or uncertain charges.
+- A recommendation tied to the stated workload.
+- A warning that actual bills may differ because of usage, region, discounts, taxes, and pricing changes.
+  The agent must not invent missing prices or present an estimate as a verified bill.
+
+8. Failure Analysis
+   Failure scenario Expected handling
+   Search tool unavailable Executor returns a structured error observation. The agent may retry within limits, use another permitted source, or report that the information could not be verified.
+   Calculator returns an error Executor returns the error as an observation. The agent may correct invalid inputs or explain that the calculation could not be completed. It must not pretend the calculation succeeded.
+   Information is incomplete Agent identifies the missing field and may request another targeted search. If it remains unavailable, it reports the limitation and avoids unsupported conclusions.
+   Agent repeatedly performs the same action Runtime tracks recent actions and retry counts. Repeated identical requests can be rejected, capped, or stopped with an incomplete status.
+
+Tool errors are observations too. The model needs to know when an action failed so that it can make an informed next decision. 9. Stopping Conditions and Runtime Safeguards
+Successful completion conditions
+The agent can finish when:
+
+1. The requested providers have been investigated.
+2. Required workload assumptions and cost categories have been addressed.
+3. Important prices and calculations have supporting evidence.
+4. Remaining uncertainties and exclusions are disclosed.
+5. A recommendation can be made against the user's stated criteria.
+   Forced termination conditions
+   The runtime must also enforce limits independently of the model:
+
+- Maximum number of model/tool iterations.
+- Maximum execution time.
+- Maximum tool-call count.
+- API or monetary budget limit.
+- Tool permission and access restrictions.
+- Repeated-action or retry limit.
+  Task completion versus execution termination
+  These are different:
+- Task completion: The agent determines that it has enough information to satisfy the objective.
+- Execution termination: The runtime actually stops the process.
+  The model may request completion, but the runtime is responsible for enforcing hard limits and ensuring the process terminates.
+
+10. Part 2 Knowledge Check — Reference Answers
+    These questions review the internal architecture concepts from Part 2.
+1. What is the difference between the tool registry and tool executor?
+   The registry describes available tools and their argument schemas. The executor validates and runs a selected tool request. The model needs the tool definitions to choose a tool.
+1. Why does an agent need an LLM interface?
+   The LLM interface communicates with the model provider. It sends instructions, relevant context, and tool definitions, then receives the model's response. It may also handle API errors and response parsing.
+1. What if the model requests an unregistered tool?
+   The executor must reject the request safely and return a structured error observation. It must not execute an unknown function or assume that the tool exists.
+1. Why does an agent need state?
+   State preserves the objective, relevant findings, previous actions, progress, and errors. Without it, an agent may lose context, repeat work, or produce inconsistent results.
+1. Which component decides whether the agent should continue or stop?
+   The model can indicate that the task is complete or request another action. The execution controller/runtime manages the loop and enforces stopping conditions and hard limits.
+1. Is it accurate to say that the LLM executes Python functions directly?
+   Not in the usual tool-calling architecture. The model returns a structured tool request. The Python application validates the request, maps it to an available function, executes that function, and returns the result to the model.
+1. Engineering Observations
+1. An agent is an application architecture, not simply an LLM.
+1. Thought–Action–Observation describes the feedback-driven execution cycle.
+1. ReAct is one way to organize reasoning and action around observations.
+1. The LLM selects actions; the runtime executes them.
+1. Tool definitions must be made available to the model before it can select tools.
+1. The tool registry and tool executor have distinct responsibilities.
+1. State helps the agent maintain continuity across iterations.
+1. Tool failures should be returned as observations rather than hidden.
+1. The model may decide that the task is complete, but the runtime enforces termination.
+1. Autonomy must be bounded by permissions, iteration limits, time limits, and resource budgets.
+1. A useful agent should disclose uncertainty and incomplete evidence rather than inventing information.
+1. The architecture can initially be implemented in one Python process; the conceptual components do not require separate services.
+1. Session 3 Completion Checklist
+   Competency Evidence in this document
+   Thought–Action–Observation Section 2
+   ReAct Section 2
+   Core components Section 3
+   Component responsibility boundaries Section 3
+   Final architecture Section 4
+   Execution loop Section 5
+   Agent state Section 6
+   Dynamic execution trace Section 7
+   Failure handling Section 8
+   Stopping conditions Section 9
+   Architecture knowledge check Section 10
+   Engineering observations Section 11
+
+Status: The Session 3 architecture and written assignment are drafted. Review the concepts and execution trace, then confirm that you can explain the decision/execution boundary, feedback loop, state, and stopping safeguards without relying on the document. 13. References
+
+1. Hugging Face — Agents Course, Unit 1: Agent Steps and Structure
+   https://huggingface.co/learn/agents-course/en/unit1/agent-steps-and-structure
+2. Hugging Face — Agents Course, Unit 1: What Are Agents?
+   https://huggingface.co/learn/agents-course/en/unit1/what-are-agents
+3. Anthropic — Building Effective Agents
+   https://www.anthropic.com/research/building-effective-agents

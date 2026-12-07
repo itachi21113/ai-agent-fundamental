@@ -1,0 +1,477 @@
+# Session 2 — Workflows vs Agents
+
+## 1. Objective
+
+Design three different AI system architectures to solve the same task:
+
+**Task:** Research three competing AI products, compare them, and recommend the best option based on the user's requirements.
+
+The three architectures are:
+
+1. Normal LLM application
+2. Predefined LLM workflow
+3. Autonomous AI agent
+
+The objective is to understand how architecture affects flexibility, predictability, cost, latency, complexity, and reliability.
+
+---
+
+# 2. Architecture A — Normal LLM Application
+
+## 2.1 Concept
+
+A basic LLM application receives a user's request, sends it to an LLM, and returns the generated response.
+
+The application does not independently conduct research through external tools. It relies on the information provided in the prompt and the model's existing knowledge.
+
+## 2.2 Execution Flow
+
+```text
+       USER
+         |
+         | Research three competing products
+         v
+   PYTHON APPLICATION
+         |
+         | Construct prompt
+         v
+       LLM API
+         |
+         | Generate response
+         v
+   PYTHON APPLICATION
+         |
+         v
+   FINAL RECOMMENDATION
+         |
+         v
+       USER
+```
+
+## 2.3 Responsibilities
+
+| Component          | Responsibility                             |
+| ------------------ | ------------------------------------------ |
+| User               | Provides research request and requirements |
+| Python application | Receives input and constructs prompt       |
+| LLM                | Generates comparison and recommendation    |
+| Application        | Returns the generated response             |
+
+## 2.4 Advantages
+
+- Simple architecture.
+- Low implementation complexity.
+- Low latency because there are few execution steps.
+- Easy to test and debug.
+- Suitable for straightforward questions and tasks with sufficient supplied context.
+
+## 2.5 Disadvantages
+
+- May rely on outdated model knowledge.
+- Cannot independently verify current product information.
+- Limited ability to investigate sources.
+- May generate unsupported claims.
+- Cannot adapt its research process based on newly discovered information.
+
+## 2.6 Failure Points
+
+| Failure              | Explanation                                                  |
+| -------------------- | ------------------------------------------------------------ |
+| Outdated information | The model may not know the latest product features or prices |
+| Hallucination        | The model may invent features or comparisons                 |
+| Missing information  | It may overlook important evaluation criteria                |
+| Weak recommendation  | Its conclusion may not be supported by reliable evidence     |
+
+**Conclusion:** A normal LLM application is appropriate when the required information is already available in the prompt or when a general response is sufficient. It is not a reliable standalone architecture for current, evidence-based product research.
+
+---
+
+# 3. Architecture B — Predefined LLM Workflow
+
+## 3.1 Concept
+
+A predefined workflow uses multiple LLM calls and potentially external tools, but the overall execution path is designed in advance by the developer.
+
+The system follows predefined stages. The LLM performs tasks within those stages, while Python controls the orchestration.
+
+For this task, the research process is known in advance:
+
+1. Identify products.
+2. Retrieve product information.
+3. Extract relevant details.
+4. Compare products.
+5. Validate findings.
+6. Generate a recommendation.
+
+## 3.2 Execution Flow
+
+```text
+                  USER
+                    |
+                    v
+             PYTHON APPLICATION
+                    |
+                    v
+          STAGE 1: IDENTIFY PRODUCTS
+                    |
+                    v
+          STAGE 2: RESEARCH PRODUCTS
+                    |
+                    v
+          STAGE 3: EXTRACT INFORMATION
+                    |
+                    v
+          STAGE 4: COMPARE PRODUCTS
+                    |
+                    v
+          STAGE 5: VALIDATE FINDINGS
+                    |
+                    v
+          STAGE 6: GENERATE RECOMMENDATION
+                    |
+                    v
+               FINAL OUTPUT
+                    |
+                    v
+                  USER
+```
+
+The workflow can use tools such as search APIs or document retrieval at predefined stages.
+
+## 3.3 Responsibilities
+
+| Component           | Responsibility                                            |
+| ------------------- | --------------------------------------------------------- |
+| User                | Provides research request and requirements                |
+| Python orchestrator | Controls the predefined execution sequence                |
+| Research tools      | Retrieve product information                              |
+| LLM                 | Extracts, summarizes, compares, and evaluates information |
+| Validation stage    | Checks whether required information is available          |
+| Output stage        | Produces the final recommendation                         |
+
+## 3.4 Advantages
+
+- Predictable execution.
+- Easier to debug and test.
+- Clear separation of responsibilities.
+- More consistent output structure.
+- Easier to enforce validation rules.
+- Usually more cost-efficient than an open-ended autonomous agent.
+
+## 3.5 Disadvantages
+
+- Limited flexibility when unexpected situations arise.
+- The developer must anticipate the major execution stages.
+- New research requirements may require workflow modifications.
+- The system may struggle when the original execution path is insufficient.
+
+## 3.6 Failure Points
+
+| Failure               | Explanation                                                    |
+| --------------------- | -------------------------------------------------------------- |
+| Retrieval failure     | A research tool cannot retrieve relevant information           |
+| Extraction failure    | The LLM misses or incorrectly extracts product details         |
+| Incomplete comparison | One product has insufficient information                       |
+| Validation failure    | The system cannot verify important claims                      |
+| Rigid execution       | An unexpected research requirement cannot be handled naturally |
+
+## 3.7 Why This Is a Workflow
+
+The system may use an LLM to make decisions inside individual stages, but the overall sequence is predefined.
+
+For example, the LLM may decide how to summarize a product's documentation. However, it does not independently decide whether to investigate an entirely new topic, use another research strategy, or introduce another stage.
+
+**Python controls the overall execution path.**
+
+**Conclusion:** A predefined workflow is appropriate when the task has reasonably predictable stages and requires consistent, repeatable execution.
+
+---
+
+# 4. Architecture C — Autonomous AI Agent
+
+## 4.1 Concept
+
+An autonomous agent receives an objective and dynamically decides how to accomplish it.
+
+Unlike the predefined workflow, the agent does not have to follow one fixed sequence of research steps.
+
+It can:
+
+- Decide which product to investigate first.
+- Select relevant research tools.
+- Investigate unexpected findings.
+- Identify missing information.
+- Perform additional research.
+- Reconsider its approach based on observations.
+- Decide when sufficient information has been collected.
+
+The LLM directs the next action, while the runtime executes that action and returns the result.
+
+## 4.2 Execution Flow
+
+```text
+                      USER
+                        |
+                        | Research and recommend
+                        v
+                  AGENT CORE
+                        |
+                        v
+                  LLM / MODEL
+                        |
+                        | Select next action
+                        v
+                 ACTION REQUEST
+                        |
+                        v
+                 TOOL EXECUTOR
+                        |
+             +----------+----------+
+             |          |          |
+             v          v          v
+          SEARCH     DOCUMENT    ANALYSIS
+           TOOL      RETRIEVAL     TOOL
+             |          |          |
+             +----------+----------+
+                        |
+                        v
+                   ENVIRONMENT
+                        |
+                        | Tool result
+                        v
+                   OBSERVATION
+                        |
+                        v
+                  AGENT STATE
+                        |
+                        v
+                  LLM / MODEL
+                        |
+              +---------+---------+
+              |                   |
+              v                   v
+        MORE RESEARCH         TASK COMPLETE
+              |                   |
+              +--> NEXT ACTION    v
+                            FINAL RESPONSE
+                                  |
+                                  v
+                                 USER
+```
+
+## 4.3 Responsibilities
+
+| Component           | Responsibility                               |
+| ------------------- | -------------------------------------------- |
+| User                | Defines the objective and constraints        |
+| Agent core          | Manages the agent's execution cycle          |
+| LLM                 | Selects actions and decides what to do next  |
+| Tool registry       | Makes available tools and their descriptions |
+| Tool executor       | Executes selected tool calls                 |
+| Environment         | Provides external information and results    |
+| Agent state         | Maintains relevant progress and observations |
+| Observation handler | Returns tool results to the agent            |
+| Stopping mechanism  | Enforces completion and execution limits     |
+
+## 4.4 Example Execution
+
+Suppose the user asks:
+
+"Research three AI coding assistants and recommend the best one for a professional software developer."
+
+A possible agent execution:
+
+| Step | Agent decision                                          | Observation                       |
+| ---- | ------------------------------------------------------- | --------------------------------- |
+| 1    | Identify three relevant products                        | Three products selected           |
+| 2    | Search for official product documentation               | Documentation retrieved           |
+| 3    | Investigate pricing and subscription plans              | Pricing information collected     |
+| 4    | Compare coding capabilities                             | Capability differences identified |
+| 5    | Investigate limitations of one product                  | Additional limitations discovered |
+| 6    | Check whether important claims have supporting evidence | Some claims need verification     |
+| 7    | Perform additional research                             | Missing evidence collected        |
+| 8    | Synthesize findings and recommend a product             | Recommendation generated          |
+
+The sequence above is illustrative, not a fixed execution plan.
+
+The agent may choose a different sequence depending on what it discovers.
+
+## 4.5 Advantages
+
+- Flexible execution.
+- Can adapt to unexpected findings.
+- Can determine which information is missing.
+- Can dynamically select tools.
+- Suitable for tasks with unpredictable execution paths.
+- Can perform iterative research based on observations.
+
+## 4.6 Disadvantages
+
+- More complex architecture.
+- Higher latency due to multiple model and tool interactions.
+- Potentially higher API costs.
+- Harder to debug because execution paths vary.
+- Greater risk of repeated or unnecessary actions.
+- Errors can compound across multiple steps.
+- Requires careful execution limits and safeguards.
+
+## 4.7 Failure Points
+
+| Failure                              | Explanation                                                |
+| ------------------------------------ | ---------------------------------------------------------- |
+| Incorrect action selection           | The LLM chooses an irrelevant research action              |
+| Repeated actions                     | The agent repeats searches without meaningful progress     |
+| Tool failure                         | A selected tool fails or returns unusable information      |
+| Incorrect observation interpretation | The LLM misunderstands retrieved information               |
+| Unnecessary investigation            | The agent continues researching without sufficient benefit |
+| Premature completion                 | The agent recommends a product without enough evidence     |
+| Endless execution                    | The agent fails to recognize when the task is complete     |
+
+## 4.8 Required Safeguards
+
+An autonomous agent should not have unlimited execution freedom.
+
+Important safeguards include:
+
+- Maximum iteration limit.
+- Maximum execution time.
+- Tool permissions and access restrictions.
+- Error handling.
+- Evidence requirements for important claims.
+- Clear completion criteria.
+- Human approval for consequential actions.
+
+**Conclusion:** An autonomous agent is appropriate when the number and sequence of required steps cannot be reliably determined in advance.
+
+---
+
+# 5. Architecture Comparison
+
+## 5.1 Decision Matrix
+
+A side-by-side comparison of how control, capability, and operational trade-offs shift across the three architectures:
+
+| Dimension           | Normal LLM Application     | Predefined Workflow                | Autonomous Agent                  |
+| :------------------ | :------------------------- | :--------------------------------- | :-------------------------------- |
+| **Execution Path**  | Simple and fixed           | Predefined                         | Dynamic                           |
+| **Decision-Making** | Mostly response generation | Decisions within predefined stages | Model directs next actions        |
+| **Tool Usage**      | Usually none or limited    | Predefined tool calls              | Dynamically selected tools        |
+| **Flexibility**     | `Low`                      | `Moderate`                         | `High`                            |
+| **Predictability**  | `High`                     | `High`                             | `Lower`                           |
+| **Adaptability**    | `Low`                      | `Limited`                          | `High`                            |
+| **Complexity**      | `Low`                      | `Moderate`                         | `High`                            |
+| **Latency**         | `Usually low`              | `Moderate`                         | `Potentially high`                |
+| **Cost**            | `Usually low`              | `Moderate`                         | `Potentially high`                |
+| **Debugging**       | `Easy`                     | `Relatively easy`                  | `More difficult`                  |
+| **Best Suited For** | *Simple applications*      | *Structured, repeatable tasks*     | *Unpredictable, multi-step tasks* |
+
+## 5.2 Fundamental Difference
+
+The key distinction is not the number of LLM calls or tools.
+
+A workflow can have many LLM calls, multiple tools, conditional branches, and even loops.
+
+An autonomous agent is distinguished by the model dynamically directing its process and tool usage rather than simply executing a developer-defined sequence.
+
+A system can also combine workflow and agent patterns.
+
+For example, a predefined workflow may contain an autonomous research agent as one of its stages.
+
+---
+
+# 6. Architecture Selection — Decision Record
+
+## Decision: Choose a Predefined LLM Workflow
+
+### Context
+
+The task is to research three competing products and recommend the best one.
+
+The research dimensions are reasonably predictable:
+
+- Product features.
+- Pricing.
+- Performance and capabilities.
+- Limitations.
+- Supported platforms.
+- User requirements.
+- Evidence supporting comparisons.
+
+The overall research process can therefore be divided into predefined stages.
+
+### Options Considered
+
+**Option A — Normal LLM application**
+
+Rejected as the primary architecture because it cannot reliably retrieve and verify current product information without additional capabilities.
+
+**Option B — Predefined LLM workflow**
+
+Selected because the research process is structured, the major stages are known, and validation can be incorporated into the execution path.
+
+**Option C — Autonomous agent**
+
+Not selected initially because dynamic research decisions introduce additional complexity, latency, and cost that may not be necessary for this particular task.
+
+### Decision Rationale
+
+A predefined workflow provides a reasonable balance between:
+
+- Reliability.
+- Predictability.
+- Cost.
+- Execution speed.
+- Maintainability.
+- Evidence-based recommendations.
+
+It allows the system to retrieve current information, extract relevant details, compare products, and validate findings without requiring unrestricted autonomous execution.
+
+### When Would We Switch to an Autonomous Agent?
+
+The decision should be reconsidered if:
+
+1. Research requirements become unpredictable.
+2. New questions emerge from retrieved information.
+3. The system needs to determine which research direction to pursue.
+4. The number of research steps varies significantly between tasks.
+5. Fixed stages repeatedly fail to handle unexpected situations.
+
+In those circumstances, an autonomous agent may provide meaningful benefits.
+
+### Final Decision
+
+Start with a predefined workflow.
+
+Introduce autonomous agent behavior only when the task demonstrates a genuine need for dynamic decision-making.
+
+This follows an important engineering principle:
+
+**Use the simplest architecture that reliably solves the problem. Add autonomy only when it provides measurable value.**
+
+---
+
+# 7. Key Engineering Takeaways
+
+1. An LLM application is not automatically an agent.
+2. Using tools does not automatically make a system autonomous.
+3. Multiple LLM calls do not automatically make a system an agent.
+4. Workflows are primarily controlled by predefined orchestration.
+5. Autonomous agents dynamically direct their processes and tool usage.
+6. Python or another runtime executes tool calls and manages the actual control flow.
+7. More autonomy introduces additional complexity, cost, latency, and failure possibilities.
+8. Workflow and agent patterns can be combined.
+9. Human intervention and stopping conditions are important parts of reliable agent architecture.
+10. Start with a simple architecture and increase complexity only when justified.
+
+---
+
+# 8. References
+
+1. Anthropic — Building Effective Agents  
+   https://www.anthropic.com/research/building-effective-agents
+
+2. Hugging Face — Agents Course, Unit 1  
+   https://huggingface.co/learn/agents-course/en/unit1/what-are-agents
+
+3. Chip Huyen — AI Engineering, Chapter 6: Building AI Agents  
+   https://www.oreilly.com/library/view/ai-engineering/9781098166298/ch06.html

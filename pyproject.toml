@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "google-genai>=3.7.0",
     "python-dotenv>=1.2.4",
+    "tzdata>=2026.6",
 ]
 
 [project.scripts]
@@ -18,3 +19,12 @@ agent-foundations = "agent_foundations:main"
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["src/step-3/tests"]
+pythonpath = ["src/step-3"]
