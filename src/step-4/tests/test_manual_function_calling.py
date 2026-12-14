@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict
 
 from executor import ToolExecutionError, ToolExecutor
@@ -23,7 +23,10 @@ from tool_adapter import GeminiToolAdapter
 
 
 class FakeModels:
-    def __init__(self, responses: Iterable[types.GenerateContentResponse]) -> None:
+    def __init__(
+        self,
+        responses: Iterable[types.GenerateContentResponse | Exception],
+    ) -> None:
         self._responses = list(responses)
         self.requests: list[dict[str, Any]] = []
 
@@ -39,11 +42,17 @@ class FakeModels:
         )
         if not self._responses:
             raise AssertionError("Unexpected Gemini request.")
-        return self._responses.pop(0)
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 class FakeGeminiClient:
-    def __init__(self, responses: Iterable[types.GenerateContentResponse]) -> None:
+    def __init__(
+        self,
+        responses: Iterable[types.GenerateContentResponse | Exception],
+    ) -> None:
         self.models = FakeModels(responses)
 
 
@@ -93,7 +102,7 @@ def _function_call_response(
 
 
 def _orchestrator(
-    responses: Iterable[types.GenerateContentResponse],
+    responses: Iterable[types.GenerateContentResponse | Exception],
     registry: ToolRegistry | None = None,
 ) -> tuple[FakeGeminiClient, ToolExecutor, ManualFunctionCallingOrchestrator]:
     tool_registry = registry if registry is not None else register_tools()
@@ -132,6 +141,41 @@ def test_text_response_returns_text_without_executing_a_tool() -> None:
     config = client.models.requests[0]["config"]
     assert config.automatic_function_calling.disable is True
     assert len(config.tools[0].function_declarations) == 5
+
+
+def test_service_unavailable_retries_once_then_returns_text() -> None:
+    client, _, orchestrator = _orchestrator(
+        [
+            errors.ServerError(
+                503,
+                {"error": {"status": "UNAVAILABLE", "message": "busy"}},
+            ),
+            _text_response("The service recovered."),
+        ]
+    )
+
+    with patch("function_calling.orchestrator.time.sleep") as sleep:
+        answer = orchestrator.run("Please answer.")
+
+    assert answer == "The service recovered."
+    assert len(client.models.requests) == 2
+    sleep.assert_called_once_with(5)
+
+
+def test_service_unavailable_propagates_after_one_retry() -> None:
+    error = errors.ServerError(
+        503,
+        {"error": {"status": "UNAVAILABLE", "message": "busy"}},
+    )
+    client, _, orchestrator = _orchestrator([error, error])
+
+    with (
+        patch("function_calling.orchestrator.time.sleep"),
+        pytest.raises(errors.ServerError, match="503 UNAVAILABLE"),
+    ):
+        orchestrator.run("Please answer.")
+
+    assert len(client.models.requests) == 2
 
 
 def test_calculator_call_is_dispatched_and_original_content_is_reused() -> None:

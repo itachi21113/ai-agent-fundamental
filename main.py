@@ -35,14 +35,15 @@ def main() -> None:
     client = genai.Client(api_key=api_key)
     orchestrator = ManualFunctionCallingOrchestrator(
         client=client,
-        model="gemini-4-hydrogen",
+        model="gemini-3.5-flash-lite",
         tool_adapter=GeminiToolAdapter(registry),
         dispatcher=FunctionDispatcher(ToolExecutor(registry)),
     )
+    print("Sending request to Gemini...", flush=True)
     answer = orchestrator.run(
-    "Convert 100 degrees Celsius to Fahrenheit. "
-    "Use the convert_temperature tool."
-)
+        "search for information about Python programming. "
+        "Use the search tool."
+    )
     print(answer)
 
 

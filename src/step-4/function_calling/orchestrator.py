@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from typing import Protocol
 
-from google.genai import types
+from google.genai import errors, types
 
 from tool_adapter import GeminiToolAdapter
 
@@ -14,6 +16,9 @@ from .response_parser import (
     GeminiResponseParser,
     UnsupportedFunctionCallError,
 )
+
+_SERVICE_UNAVAILABLE_RETRY_DELAY_SECONDS = 5
+_logger = logging.getLogger(__name__)
 
 
 class GeminiModels(Protocol):
@@ -56,6 +61,31 @@ class ManualFunctionCallingOrchestrator:
             formatter if formatter is not None else FunctionResponseFormatter()
         )
 
+    def _generate_content(
+        self,
+        contents: types.Content | list[types.Content],
+        config: types.GenerateContentConfig,
+    ) -> types.GenerateContentResponse:
+        try:
+            return self._client.models.generate_content(
+                model=self._model,
+                contents=contents,
+                config=config,
+            )
+        except errors.ServerError as error:
+            if error.code != 503:
+                raise
+            _logger.warning(
+                "Gemini is temporarily unavailable; retrying once in %s seconds.",
+                _SERVICE_UNAVAILABLE_RETRY_DELAY_SECONDS,
+            )
+            time.sleep(_SERVICE_UNAVAILABLE_RETRY_DELAY_SECONDS)
+            return self._client.models.generate_content(
+                model=self._model,
+                contents=contents,
+                config=config,
+            )
+
     def run(self, user_request: str) -> str:
         """Return a text answer after zero or one manually dispatched tool call."""
         if not user_request.strip():
@@ -71,11 +101,7 @@ class ManualFunctionCallingOrchestrator:
                 disable=True
             ),
         )
-        response = self._client.models.generate_content(
-            model=self._model,
-            contents=user_content,
-            config=config,
-        )
+        response = self._generate_content(user_content, config)
         parsed = self._parser.parse(response)
         if parsed.function_call is None:
             if parsed.text is None:
@@ -96,14 +122,13 @@ class ManualFunctionCallingOrchestrator:
             role="user",
             parts=[function_response],
         )
-        final_response = self._client.models.generate_content(
-            model=self._model,
-            contents=[
+        final_response = self._generate_content(
+            [
                 user_content,
                 parsed.original_content,
                 function_response_content,
             ],
-            config=config,
+            config,
         )
         final_parsed = self._parser.parse(final_response)
         if final_parsed.function_call is not None:
