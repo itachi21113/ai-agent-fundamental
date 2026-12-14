@@ -12,6 +12,7 @@ from executor import ToolExecutionError, ToolExecutor
 from function_calling import (
     FunctionDispatcher,
     FunctionResponseFormatter,
+    GeminiResponseError,
     GeminiResponseParser,
     ManualFunctionCallingOrchestrator,
     UnsupportedFunctionCallError,
@@ -50,6 +51,7 @@ def _text_response(text: str) -> types.GenerateContentResponse:
     return types.GenerateContentResponse(
         candidates=[
             types.Candidate(
+                finish_reason=types.FinishReason.STOP,
                 content=types.Content(
                     role="model",
                     parts=[types.Part(text=text)],
@@ -79,7 +81,12 @@ def _function_call_response(
     )
     return (
         types.GenerateContentResponse(
-            candidates=[types.Candidate(content=content)]
+            candidates=[
+                types.Candidate(
+                    content=content,
+                    finish_reason=types.FinishReason.STOP,
+                )
+            ]
         ),
         content,
     )
@@ -148,7 +155,7 @@ def test_calculator_call_is_dispatched_and_original_content_is_reused() -> None:
     second_contents = client.models.requests[1]["contents"]
     assert isinstance(second_contents, list)
     assert second_contents[1] is original_content
-    assert second_contents[2].role == "user"
+    assert second_contents[2].role == "tool"
     function_response = _function_response(client)
     assert function_response.name == "calculate"
     assert function_response.id == "call-1"
@@ -282,3 +289,122 @@ def test_repeated_function_calls_are_rejected_after_one_manual_call() -> None:
 
     with pytest.raises(UnsupportedFunctionCallError, match="another function call"):
         orchestrator.run("Calculate twice.")
+
+
+def test_parser_rejects_multiple_function_calls() -> None:
+    response = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                finish_reason=types.FinishReason.STOP,
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="calculate",
+                                args={"a": 1, "b": 2, "operation": "add"},
+                            )
+                        ),
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="calculate",
+                                args={"a": 3, "b": 4, "operation": "add"},
+                            )
+                        ),
+                    ],
+                ),
+            )
+        ]
+    )
+
+    with pytest.raises(UnsupportedFunctionCallError, match="multiple function calls"):
+        GeminiResponseParser().parse(response)
+
+
+def test_parser_rejects_mixed_text_and_function_call_content() -> None:
+    response = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                finish_reason=types.FinishReason.STOP,
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="I will calculate that."),
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name="calculate",
+                                args={"a": 1, "b": 2, "operation": "add"},
+                            )
+                        ),
+                    ],
+                ),
+            )
+        ]
+    )
+
+    with pytest.raises(UnsupportedFunctionCallError, match="mixed text"):
+        GeminiResponseParser().parse(response)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        types.GenerateContentResponse(candidates=[]),
+        types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    finish_reason=types.FinishReason.STOP,
+                    content=None,
+                )
+            ]
+        ),
+    ],
+)
+def test_parser_rejects_missing_candidate_content(
+    response: types.GenerateContentResponse,
+) -> None:
+    with pytest.raises(GeminiResponseError, match="no candidate content"):
+        GeminiResponseParser().parse(response)
+
+
+def test_parser_rejects_blocked_prompt() -> None:
+    response = types.GenerateContentResponse(
+        prompt_feedback=types.GenerateContentResponsePromptFeedback(
+            block_reason=types.BlockedReason.SAFETY
+        ),
+        candidates=[],
+    )
+
+    with pytest.raises(GeminiResponseError, match="blocked the prompt"):
+        GeminiResponseParser().parse(response)
+
+
+def test_parser_rejects_blocked_candidate() -> None:
+    response = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                finish_reason=types.FinishReason.SAFETY,
+                content=None,
+            )
+        ]
+    )
+
+    with pytest.raises(GeminiResponseError, match="blocked the candidate"):
+        GeminiResponseParser().parse(response)
+
+
+def test_parser_rejects_unusable_candidate() -> None:
+    response = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                finish_reason=types.FinishReason.MAX_TOKENS,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text="Incomplete answer")],
+                ),
+            )
+        ]
+    )
+
+    with pytest.raises(GeminiResponseError, match="unusable candidate"):
+        GeminiResponseParser().parse(response)

@@ -35,7 +35,7 @@ def main() -> None:
     client = genai.Client(api_key=api_key)
     orchestrator = ManualFunctionCallingOrchestrator(
         client=client,
-        model="gemini-3.5-flash-lite",
+        model="gemini-4-hydrogen",
         tool_adapter=GeminiToolAdapter(registry),
         dispatcher=FunctionDispatcher(ToolExecutor(registry)),
     )
