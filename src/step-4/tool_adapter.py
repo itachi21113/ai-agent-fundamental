@@ -22,7 +22,6 @@ _JSON_TYPE_TO_GEMINI: dict[str, types.Type] = {
 }
 
 _SCHEMA_FIELDS = {
-    "additionalProperties": "additional_properties",
     "description": "description",
     "enum": "enum",
     "format": "format",
@@ -101,8 +100,17 @@ def _to_gemini_schema(schema: Any, path: str) -> dict[str, Any]:
     unsupported = set(schema_dict) - (
         set(_SCHEMA_FIELDS)
         | _IGNORED_ANNOTATIONS
-        | {"anyOf", "type"}
+        | {"anyOf", "type", "additionalProperties"}
     )
+
+    if (
+        "additionalProperties" in schema_dict
+        and schema_dict["additionalProperties"] is not False
+    ):
+        raise UnsupportedSchemaError(
+            f"'additionalProperties' must be false at {path}."
+        )
+
     if unsupported:
         keyword = sorted(unsupported)[0]
         raise UnsupportedSchemaError(

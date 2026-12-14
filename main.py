@@ -40,8 +40,9 @@ def main() -> None:
         dispatcher=FunctionDispatcher(ToolExecutor(registry)),
     )
     answer = orchestrator.run(
-        "Explain the concept of an AI agent and give me a roadmap."
-    )
+    "Convert 100 degrees Celsius to Fahrenheit. "
+    "Use the convert_temperature tool."
+)
     print(answer)
 
 

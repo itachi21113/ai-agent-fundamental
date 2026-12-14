@@ -155,7 +155,7 @@ def test_calculator_call_is_dispatched_and_original_content_is_reused() -> None:
     second_contents = client.models.requests[1]["contents"]
     assert isinstance(second_contents, list)
     assert second_contents[1] is original_content
-    assert second_contents[2].role == "tool"
+    assert second_contents[2].role == "user"
     function_response = _function_response(client)
     assert function_response.name == "calculate"
     assert function_response.id == "call-1"

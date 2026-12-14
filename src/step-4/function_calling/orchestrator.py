@@ -93,7 +93,7 @@ class ManualFunctionCallingOrchestrator:
             function_call.call_id,
         )
         function_response_content = types.Content(
-            role="tool",
+            role="user",
             parts=[function_response],
         )
         final_response = self._client.models.generate_content(
