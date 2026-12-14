@@ -30,3 +30,6 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["src/step-3/tests", "src/step-4/tests"]
 pythonpath = ["src/step-3", "src/step-4"]
+
+[tool.pyright]
+extraPaths = ["src/step-3", "src/step-4"]
