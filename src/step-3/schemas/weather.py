@@ -35,22 +35,25 @@ class WeatherInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_location(self) -> "WeatherInput":
-        has_city = self.city is not None
-        has_latitude = self.latitude is not None
-        has_longitude = self.longitude is not None
+        city = self.city
+        latitude = self.latitude
+        longitude = self.longitude
+        has_city = city is not None
+        has_latitude = latitude is not None
+        has_longitude = longitude is not None
 
         if has_city and (has_latitude or has_longitude):
             raise ValueError("Provide either city or coordinates, not both.")
-        if has_city:
-            if not self.city.strip():
+        if city is not None:
+            if not city.strip():
                 raise ValueError("City must not be empty.")
             return self
         if not has_latitude and not has_longitude:
             raise ValueError("Provide a city or both latitude and longitude.")
         if not has_latitude or not has_longitude:
             raise ValueError("Latitude and longitude must be provided together.")
-        if not -90 <= self.latitude <= 90:
+        if latitude is None or not -90 <= latitude <= 90:
             raise ValueError("Latitude must be between -90 and 90.")
-        if not -180 <= self.longitude <= 180:
+        if longitude is None or not -180 <= longitude <= 180:
             raise ValueError("Longitude must be between -180 and 180.")
         return self
