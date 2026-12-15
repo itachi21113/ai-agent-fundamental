@@ -13,7 +13,6 @@ from function_calling import (
     FunctionDispatcher,
     FunctionResponseFormatter,
     GeminiResponseParser,
-    UnsupportedFunctionCallError,
 )
 from registry.register_tools import register_tools
 from registry.tool_registry import ToolRegistry
@@ -96,6 +95,35 @@ def _function_call_response(
     )
 
 
+def _multiple_function_call_response(
+    calls: list[tuple[str, dict[str, Any], str]],
+) -> tuple[types.GenerateContentResponse, types.Content]:
+    content = types.Content(
+        role="model",
+        parts=[
+            types.Part(
+                function_call=types.FunctionCall(
+                    id=call_id,
+                    name=name,
+                    args=arguments,
+                )
+            )
+            for name, arguments, call_id in calls
+        ],
+    )
+    return (
+        types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    finish_reason=types.FinishReason.STOP,
+                    content=content,
+                )
+            ]
+        ),
+        content,
+    )
+
+
 def _make_controller(
     responses: Iterable[types.GenerateContentResponse],
     *,
@@ -118,6 +146,7 @@ def _make_controller(
 
 
 def _function_response(content: types.Content) -> types.FunctionResponse:
+    assert content.parts is not None
     part = content.parts[0]
     assert part.function_response is not None
     return part.function_response
@@ -165,6 +194,89 @@ def test_one_tool_call_can_be_followed_by_final_text_at_the_limit() -> None:
         {"a": 2, "b": 3, "operation": "add"},
     )
     assert len(client.models.requests) == 2
+
+
+def test_multiple_different_calls_in_one_response_are_executed_together() -> None:
+    batch, batch_content = _multiple_function_call_response(
+        [
+            ("calculate", {"a": 2, "b": 3, "operation": "add"}, "call-1"),
+            (
+                "convert_temperature",
+                {"value": 0, "from_unit": "C", "to_unit": "F"},
+                "call-2",
+            ),
+        ]
+    )
+    client, dispatcher, controller = _make_controller(
+        [batch, _text_response("The sum is 5 and 0 C is 32 F.")]
+    )
+
+    with patch.object(dispatcher, "dispatch", wraps=dispatcher.dispatch) as dispatch:
+        answer = controller.run("Calculate and convert.")
+
+    assert answer == "The sum is 5 and 0 C is 32 F."
+    assert dispatch.call_args_list == [
+        (("calculate", {"a": 2, "b": 3, "operation": "add"}),),
+        (
+            (
+                "convert_temperature",
+                {"value": 0, "from_unit": "C", "to_unit": "F"},
+            ),
+        ),
+    ]
+    request_contents = client.models.requests[1]["contents"]
+    assert isinstance(request_contents, list)
+    assert request_contents[1] is batch_content
+    assert len(request_contents[2].parts) == 2
+    first_response = request_contents[2].parts[0].function_response
+    second_response = request_contents[2].parts[1].function_response
+    assert first_response is not None
+    assert second_response is not None
+    assert first_response.id == "call-1"
+    assert second_response.id == "call-2"
+
+
+def test_multiple_calls_to_same_tool_are_executed_sequentially() -> None:
+    batch, _ = _multiple_function_call_response(
+        [
+            ("calculate", {"a": 1, "b": 2, "operation": "add"}, "call-1"),
+            ("calculate", {"a": 3, "b": 4, "operation": "multiply"}, "call-2"),
+        ]
+    )
+    client, dispatcher, controller = _make_controller(
+        [batch, _text_response("Both results are ready.")]
+    )
+
+    with patch.object(dispatcher, "dispatch", wraps=dispatcher.dispatch) as dispatch:
+        answer = controller.run("Calculate twice.")
+
+    assert answer == "Both results are ready."
+    assert dispatch.call_count == 2
+    request_contents = client.models.requests[1]["contents"]
+    assert isinstance(request_contents, list)
+    assert len(request_contents[2].parts) == 2
+
+
+def test_batch_exceeding_remaining_limit_is_rejected_before_execution() -> None:
+    batch, _ = _multiple_function_call_response(
+        [
+            ("calculate", {"a": 1, "b": 2, "operation": "add"}, "call-1"),
+            ("calculate", {"a": 3, "b": 4, "operation": "add"}, "call-2"),
+        ]
+    )
+    client, dispatcher, controller = _make_controller(
+        [batch],
+        max_tool_calls=1,
+    )
+
+    with (
+        patch.object(dispatcher, "dispatch", wraps=dispatcher.dispatch) as dispatch,
+        pytest.raises(ToolCallLimitExceededError, match="limit \\(1\\)"),
+    ):
+        controller.run("Calculate twice.")
+
+    dispatch.assert_not_called()
+    assert len(client.models.requests) == 1
 
 
 def test_two_different_tools_can_be_called_sequentially() -> None:
@@ -323,7 +435,7 @@ def test_history_preserves_original_calls_and_response_order() -> None:
     assert _function_response(third_request[4]).name == "convert_temperature"
 
 
-def test_existing_parser_still_rejects_multiple_calls_in_one_response() -> None:
+def test_parser_supports_multiple_calls_in_one_response() -> None:
     response = types.GenerateContentResponse(
         candidates=[
             types.Candidate(
@@ -349,8 +461,71 @@ def test_existing_parser_still_rejects_multiple_calls_in_one_response() -> None:
         ]
     )
 
-    with pytest.raises(
-        UnsupportedFunctionCallError,
-        match="multiple function calls",
-    ):
-        GeminiResponseParser().parse(response)
+    parsed = GeminiResponseParser().parse(response)
+
+    assert len(parsed.function_calls) == 2
+    assert [call.name for call in parsed.function_calls] == [
+        "calculate",
+        "calculate",
+    ]
+
+
+def test_structured_execution_failure_is_returned_within_multi_call_batch() -> None:
+    batch, _ = _multiple_function_call_response(
+        [
+            ("not_registered", {}, "call-1"),
+            ("calculate", {"a": 2, "b": 3, "operation": "add"}, "call-2"),
+        ]
+    )
+    client, _, controller = _make_controller(
+        [batch, _text_response("One tool failed, one succeeded.")]
+    )
+
+    assert controller.run("Try both tools.") == "One tool failed, one succeeded."
+
+    request_contents = client.models.requests[1]["contents"]
+    assert isinstance(request_contents, list)
+    parts = request_contents[2].parts
+    assert len(parts) == 2
+    first_response = parts[0].function_response
+    second_response = parts[1].function_response
+    assert first_response is not None
+    assert second_response is not None
+    assert first_response.id == "call-1"
+    assert first_response.response["ok"] is False
+    assert second_response.id == "call-2"
+    assert second_response.response["ok"] is True
+
+
+def test_multiple_batches_across_sequential_responses_work() -> None:
+    first_batch, first_content = _multiple_function_call_response(
+        [
+            ("calculate", {"a": 1, "b": 2, "operation": "add"}, "call-1"),
+            ("calculate", {"a": 3, "b": 4, "operation": "add"}, "call-2"),
+        ]
+    )
+    second_batch, second_content = _multiple_function_call_response(
+        [
+            (
+                "convert_temperature",
+                {"value": 100, "from_unit": "C", "to_unit": "F"},
+                "call-3",
+            ),
+            ("calculate", {"a": 5, "b": 6, "operation": "multiply"}, "call-4"),
+        ]
+    )
+    client, _, controller = _make_controller(
+        [first_batch, second_batch, _text_response("All batches completed.")]
+    )
+
+    assert controller.run("Run both batches.") == "All batches completed."
+
+    second_request = client.models.requests[1]["contents"]
+    third_request = client.models.requests[2]["contents"]
+    assert isinstance(second_request, list)
+    assert isinstance(third_request, list)
+    assert second_request[1] is first_content
+    assert len(second_request[2].parts) == 2
+    assert third_request[1] is first_content
+    assert third_request[3] is second_content
+    assert len(third_request[4].parts) == 2

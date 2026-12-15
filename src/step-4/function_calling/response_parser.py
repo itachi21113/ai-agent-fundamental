@@ -50,12 +50,21 @@ class ParsedGeminiResponse:
     """Parsed response data and the unmodified model content, when present."""
 
     text: str | None
-    function_call: ParsedFunctionCall | None
+    function_calls: tuple[ParsedFunctionCall, ...]
     original_content: types.Content
+
+    @property
+    def function_call(self) -> ParsedFunctionCall | None:
+        """Preserve the Step 4 single-call API and reject multiple calls."""
+        if len(self.function_calls) > 1:
+            raise UnsupportedFunctionCallError(
+                "Gemini returned multiple function calls; only one is supported."
+            )
+        return self.function_calls[0] if self.function_calls else None
 
 
 class GeminiResponseParser:
-    """Distinguish text from a single function call in Gemini's first candidate."""
+    """Distinguish text from function calls in Gemini's first candidate."""
 
     def parse(
         self,
@@ -98,36 +107,36 @@ class GeminiResponseParser:
             if part.function_call is not None
         ]
         text_parts = [part for part in parts if part.text is not None]
-        if len(calls) > 1:
-            raise UnsupportedFunctionCallError(
-                "Gemini returned multiple function calls; only one is supported."
-            )
         if calls and text_parts:
             raise UnsupportedFunctionCallError(
                 "Gemini returned mixed text and function-call content."
             )
         if calls:
-            call = calls[0]
-            if not call.name:
-                raise GeminiResponseError(
-                    "Gemini returned a function call without a name."
-                )
-            if call.will_continue or call.partial_args:
-                raise UnsupportedFunctionCallError(
-                    "Gemini returned an incomplete or continuing function call."
-                )
-            arguments = call.args or {}
-            if not isinstance(arguments, Mapping):
-                raise GeminiResponseError(
-                    "Gemini returned function arguments that are not an object."
+            parsed_calls: list[ParsedFunctionCall] = []
+            for call in calls:
+                if not call.name:
+                    raise GeminiResponseError(
+                        "Gemini returned a function call without a name."
+                    )
+                if call.will_continue or call.partial_args:
+                    raise UnsupportedFunctionCallError(
+                        "Gemini returned an incomplete or continuing function call."
+                    )
+                arguments = call.args or {}
+                if not isinstance(arguments, Mapping):
+                    raise GeminiResponseError(
+                        "Gemini returned function arguments that are not an object."
+                    )
+                parsed_calls.append(
+                    ParsedFunctionCall(
+                        name=call.name,
+                        arguments=dict(arguments),
+                        call_id=call.id,
+                    )
                 )
             return ParsedGeminiResponse(
                 text=None,
-                function_call=ParsedFunctionCall(
-                    name=call.name,
-                    arguments=dict(arguments),
-                    call_id=call.id,
-                ),
+                function_calls=tuple(parsed_calls),
                 original_content=original_content,
             )
 
@@ -136,6 +145,6 @@ class GeminiResponseParser:
             raise GeminiResponseError("Gemini returned neither text nor a function call.")
         return ParsedGeminiResponse(
             text=text,
-            function_call=None,
+            function_calls=(),
             original_content=original_content,
         )

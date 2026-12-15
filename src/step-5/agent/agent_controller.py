@@ -70,37 +70,53 @@ class AgentController:
         )
         tool_call_count = 0
 
+        print("========== HISTORY ==========")
+        print("parts of history", history)
+        print("=============================")
+        print("========== CONFIG ==========")
+        print("config", config)
+        print("=============================")
+
         while True:
             response = self._client.models.generate_content(
                 model=self._model,
                 contents=list(history),
                 config=config,
             )
+            # DEBUG: Inspect Gemini's raw response
+            print("\n========== RAW GEMINI RESPONSE ==========")
+            print(response)
+            print("=========================================\n")
+
             parsed = self._parser.parse(response)
-            function_call = parsed.function_call
-            if function_call is None:
+            function_calls = parsed.function_calls
+            if not function_calls:
                 if parsed.text is None:
                     raise RuntimeError("Parsed Gemini text response had no text.")
                 history.append(parsed.original_content)
                 return parsed.text
 
-            if tool_call_count >= self._max_tool_calls:
+            if len(function_calls) > self._max_tool_calls - tool_call_count:
                 raise ToolCallLimitExceededError(self._max_tool_calls)
 
             history.append(parsed.original_content)
-            result = self._dispatcher.dispatch(
-                function_call.name,
-                function_call.arguments,
-            )
-            tool_call_count += 1
-            function_response = self._formatter.format(
-                function_call.name,
-                result,
-                function_call.call_id,
-            )
+            function_responses = []
+            for function_call in function_calls:
+                result = self._dispatcher.dispatch(
+                    function_call.name,
+                    function_call.arguments,
+                )
+                function_responses.append(
+                    self._formatter.format(
+                        function_call.name,
+                        result,
+                        function_call.call_id,
+                    )
+                )
+            tool_call_count += len(function_calls)
             history.append(
                 types.Content(
                     role="user",
-                    parts=[function_response],
+                    parts=function_responses,
                 )
             )

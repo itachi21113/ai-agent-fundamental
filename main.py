@@ -44,7 +44,7 @@ def main() -> None:
         parser=GeminiResponseParser(),
         dispatcher=dispatcher,
         formatter=FunctionResponseFormatter(),
-        max_tool_calls=9,
+        max_tool_calls=3,
     )
 
     print("Starting the Step 5 sequential tool-calling demo...", flush=True)

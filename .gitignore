@@ -11,4 +11,4 @@ wheels/
 .env
 .venv/
 __pycache__/
- .vscode/
+.vscode/

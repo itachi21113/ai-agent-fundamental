@@ -335,7 +335,7 @@ def test_repeated_function_calls_are_rejected_after_one_manual_call() -> None:
         orchestrator.run("Calculate twice.")
 
 
-def test_parser_rejects_multiple_function_calls() -> None:
+def test_parser_accepts_multiple_function_calls_for_shared_parsing() -> None:
     response = types.GenerateContentResponse(
         candidates=[
             types.Candidate(
@@ -361,8 +361,15 @@ def test_parser_rejects_multiple_function_calls() -> None:
         ]
     )
 
+    parsed = GeminiResponseParser().parse(response)
+
+    assert len(parsed.function_calls) == 2
+    assert [call.name for call in parsed.function_calls] == [
+        "calculate",
+        "calculate",
+    ]
     with pytest.raises(UnsupportedFunctionCallError, match="multiple function calls"):
-        GeminiResponseParser().parse(response)
+        _ = parsed.function_call
 
 
 def test_parser_rejects_mixed_text_and_function_call_content() -> None:
