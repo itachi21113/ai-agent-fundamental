@@ -90,6 +90,10 @@ class AgentController:
 
             parsed = self._parser.parse(response)
             function_calls = parsed.function_calls
+
+            print("========== FUNCTION CALLS ==========")
+            print("function_calls", function_calls)
+            print("==========================================\n")
             if not function_calls:
                 if parsed.text is None:
                     raise RuntimeError("Parsed Gemini text response had no text.")

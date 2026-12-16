@@ -49,7 +49,7 @@ def main() -> None:
 
     print("Starting the Step 5 sequential tool-calling demo...", flush=True)
     answer = controller.run(
-        "What is the current weather in New York City, and what is the latest news headline?"
+        "What is the current weather in Ambejogai, and what is the latest news headline?"
         "calculate the sum of 123 and 456, and then provide a brief summary of the latest news headline."
     )
     print(f"Final answer: {answer}")
