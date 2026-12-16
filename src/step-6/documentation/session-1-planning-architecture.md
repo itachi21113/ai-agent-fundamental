@@ -135,18 +135,16 @@ Example:
 {
   "id": "research_framework_a",
   "description": "Research framework A using reliable sources.",
-  "depends_on": ["identify_frameworks"],
-  "expected_output": "A concise research summary with source references.",
-  "completion_criteria": [
-    "Core features are identified",
-    "Primary use cases are identified",
-    "Reliable sources are recorded"
-  ],
-  "status": "pending"
+  "dependencies": ["identify_frameworks"],
+  "expected_outcome": "A concise research summary with source references.",
+  "completion_criteria": "Core features, use cases, and sources are recorded."
 }
 ```
 
-The objective, deliverable, constraints, and overall success criteria belong to the plan-level specification rather than being redundantly copied into every task.
+Runtime status is maintained separately by TaskTracker and is never part of a
+generated plan. The objective, deliverable, constraints, and overall success
+criteria belong to the plan-level specification rather than being redundantly
+copied into every task.
 
 ## 7. Task status lifecycle
 
@@ -160,7 +158,9 @@ Initial statuses:
 
 Readiness is derived: a pending task is ready when every task in `depends_on` is completed. A task with unmet dependencies remains pending; `blocked` is reserved for an explicitly unresolvable dependency or condition.
 
-A successful Step 5 response alone does not prove task completion. The result must be checked against the task's completion criteria. The exact completion-assessment mechanism is to be designed in Session 3; Session 2 may begin with a simple explicit assessment contract.
+A successful Step 5 response alone does not prove task completion. Session 3
+adds independent reflection against the task's completion criteria before a
+task becomes completed.
 
 ## 8. Example plan and dependency graph
 

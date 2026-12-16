@@ -9,8 +9,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, model_validator
 
 
-class _PlanModel(BaseModel):
-    """Keep local plan validation strict without unsupported schema extras."""
+class StructuredOutputModel(BaseModel):
+    """Keep local validation strict without unsupported Gemini schema extras."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
@@ -25,7 +25,7 @@ class _PlanModel(BaseModel):
         return value
 
 
-class PlanStep(_PlanModel):
+class PlanStep(StructuredOutputModel):
     """A single unit of work in an execution plan."""
 
     id: str
@@ -35,7 +35,7 @@ class PlanStep(_PlanModel):
     dependencies: list[str]
 
 
-class ExecutionPlan(_PlanModel):
+class ExecutionPlan(StructuredOutputModel):
     """An objective and its proposed, dependency-linked tasks."""
 
     goal: str

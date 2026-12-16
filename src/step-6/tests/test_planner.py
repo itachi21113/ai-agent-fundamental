@@ -101,7 +101,8 @@ def test_planner_surfaces_gemini_api_failures() -> None:
     with pytest.raises(PlanningError, match="Gemini failed") as raised:
         planner.create_plan("An objective.")
 
-    assert raised.value.__cause__ is api_error
+    assert raised.value.__cause__ is not None
+    assert raised.value.__cause__.__cause__ is api_error
 
 
 def test_planner_retries_once_after_gemini_service_unavailable() -> None:
@@ -113,7 +114,7 @@ def test_planner_retries_once_after_gemini_service_unavailable() -> None:
     )
     planner = Planner(client, "test-model")
 
-    with patch("planning.planner.time.sleep") as sleep:
+    with patch("planning.structured_output.time.sleep") as sleep:
         plan = planner.create_plan("An objective.")
 
     assert plan.goal == "Research weather"

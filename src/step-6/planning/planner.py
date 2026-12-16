@@ -2,36 +2,12 @@
 
 from __future__ import annotations
 
-import logging
-import time
-from typing import Protocol
-
-from google.genai import errors, types
-from pydantic import ValidationError
-
 from .schemas import ExecutionPlan
-
-_SERVICE_UNAVAILABLE_RETRY_DELAY_SECONDS = 5
-_logger = logging.getLogger(__name__)
-
-
-class GeminiModels(Protocol):
-    """The Gemini content-generation interface used by the planner."""
-
-    def generate_content(
-        self,
-        *,
-        model: str,
-        contents: str,
-        config: types.GenerateContentConfig,
-    ) -> types.GenerateContentResponse: ...
-
-
-class GeminiClient(Protocol):
-    """The client surface required for plan generation."""
-
-    @property
-    def models(self) -> GeminiModels: ...
+from .structured_output import (
+    GeminiClient,
+    StructuredOutputError,
+    generate_structured_output,
+)
 
 
 class PlanningError(RuntimeError):
@@ -59,48 +35,13 @@ class Planner:
             "Do not include runtime task statuses. Use dependencies as IDs of "
             "prerequisite steps, and ensure the plan is executable."
         )
-        config = types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=ExecutionPlan,
-        )
-
         try:
-            response = self._generate_content(prompt, config)
-        except errors.APIError as exc:
-            raise PlanningError("Gemini failed to generate an execution plan.") from exc
-
-        response_text = response.text
-        if response_text is None or not response_text.strip():
-            raise PlanningError("Gemini returned an empty planning response.")
-
-        try:
-            return ExecutionPlan.model_validate_json(response_text)
-        except ValidationError as exc:
-            raise PlanningError(
-                "Gemini returned JSON that does not match the ExecutionPlan schema."
-            ) from exc
-
-    def _generate_content(
-        self,
-        prompt: str,
-        config: types.GenerateContentConfig,
-    ) -> types.GenerateContentResponse:
-        try:
-            return self._client.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=config,
+            return generate_structured_output(
+                self._client,
+                self._model,
+                prompt,
+                ExecutionPlan,
+                "planning response",
             )
-        except errors.ServerError as exc:
-            if exc.code != 503:
-                raise
-            _logger.warning(
-                "Gemini is temporarily unavailable; retrying once in %s seconds.",
-                _SERVICE_UNAVAILABLE_RETRY_DELAY_SECONDS,
-            )
-            time.sleep(_SERVICE_UNAVAILABLE_RETRY_DELAY_SECONDS)
-            return self._client.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=config,
-            )
+        except StructuredOutputError as exc:
+            raise PlanningError(str(exc)) from exc

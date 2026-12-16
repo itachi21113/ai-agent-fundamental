@@ -1,6 +1,7 @@
 """Structured planning components for Step 6."""
 
 from .planner import Planner, PlanningError
+from .replanner import Replanner, ReplanningError
 from .schemas import (
     ExecutionPlan,
     ExecutionSummary,
@@ -18,6 +19,8 @@ __all__ = [
     "PlanValidator",
     "Planner",
     "PlanningError",
+    "Replanner",
+    "ReplanningError",
     "TaskState",
     "TaskStatus",
 ]

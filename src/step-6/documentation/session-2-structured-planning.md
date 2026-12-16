@@ -37,10 +37,10 @@ validation still rejects unknown fields, including runtime statuses.
 During execution, each controller request includes the overall objective and
 success criteria, task instructions, expected outcome, completion criteria,
 and results from completed dependencies. The tracker chooses the next eligible
-step according to plan order. After the controller returns, that task becomes
-`COMPLETED` and its result is retained; an exception marks it `FAILED`. Tasks
-depending on failed or blocked tasks become `BLOCKED`. Independent tasks may
-still proceed.
+step according to plan order. Session 3 extends this flow: the Reflector
+evaluates each controller result before the task can become `COMPLETED`. An
+unsatisfactory result can trigger validated replanning; an exception is also
+sent to the Reflector. Failed work is never used as a completed dependency.
 
 ## Validation and lifecycle
 
@@ -50,24 +50,27 @@ walk detects circular dependencies.
 
 Allowed transitions are `PENDING -> RUNNING -> COMPLETED|FAILED` and
 `PENDING -> BLOCKED`. A task cannot start until every dependency is completed.
+After a validated replan, the state manager may reset retained non-completed
+tasks to `PENDING`; a running task cannot be reconciled.
 If pending tasks remain but no task can be selected, the executor blocks the
 remaining pending tasks instead of looping indefinitely.
 
-For this session, a successful AgentController return is treated as
-`COMPLETED`. This confirms execution returned, but does **not** prove that the
-task's completion criteria were fully satisfied. Outcome evaluation is deferred
-to Session 3.
+The Reflector evaluates observable result evidence against each task's
+completion criteria. A successful controller return alone is not sufficient.
+The summary retains the original success criteria and reports whether all
+active-plan tasks passed reflection; it is not a separate overall-goal assessor.
 
 ## Error handling and limitations
 
 - Gemini API errors, empty responses, and malformed/incomplete structured JSON
   are surfaced as `PlanningError`; a Gemini 503 is retried once.
 - Invalid plans raise `PlanValidationError` before the executor delegates work.
-- Controller exceptions are recorded on the failed task; dependent tasks are
-  blocked, and independent tasks continue.
+- Reflection failures and unrecoverable controller outcomes are recorded as
+  failed; dependent tasks are blocked, and independent tasks can continue.
+- Replanning is bounded by a configurable attempt limit. Invalid plans or
+  reconciliation conflicts are not applied and stop further execution.
 - Task state and results exist only in memory for one execution.
-- There are no retries, replanning, parallel tasks, or independent assessment
-  of completion criteria.
+- There is no parallel execution, persistent state, or overall-goal evaluator.
 - The practical demo requires a configured `GEMINI_API_KEY` and available
   existing tools/services. It calls Gemini for both plan generation and task
   execution.
@@ -82,7 +85,7 @@ uv run pyright src/step-6
 ```
 
 Validation performed for this implementation: `uv run pytest -q` completed with
-218 passed; `uv run pyright src/step-6` completed with 0 errors, 0 warnings, and
+250 passed; `uv run pyright src/step-6` completed with 0 errors, 0 warnings, and
 0 informations.
 
 ## Run the practical assignment

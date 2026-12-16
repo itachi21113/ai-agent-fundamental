@@ -39,8 +39,10 @@ def main() -> None:
         GeminiResponseParser,
     )
     from planning.planner import Planner
+    from planning.replanner import Replanner
     from registry.register_tools import register_tools
     from executor import ToolExecutor
+    from reflection.reflector import Reflector
     from tool_adapter import GeminiToolAdapter
 
     registry = register_tools()
@@ -59,7 +61,11 @@ def main() -> None:
         "and explain whether the conditions are suitable for outdoor exercise."
     )
     plan = Planner(client, "gemini-3.5-flash-lite").create_plan(objective)
-    summary = PlanExecutor(controller).execute(plan)
+    summary = PlanExecutor(
+        controller,
+        Reflector(client, "gemini-3.5-flash-lite"),
+        Replanner(client, "gemini-3.5-flash-lite"),
+    ).execute(plan)
 
     print(summary.model_dump_json(indent=2))
     if not summary.all_tasks_completed:
