@@ -32,6 +32,9 @@ def main() -> None:
     _add_step_source_paths()
 
     from agent import AgentController
+    from evaluation.goal_evaluator import GoalEvaluator
+    from evaluation.schemas import GoalOutcome
+    from execution.config import ExecutionLimits
     from execution.plan_executor import PlanExecutor
     from function_calling import (
         FunctionDispatcher,
@@ -60,16 +63,21 @@ def main() -> None:
         "Research the weather conditions in Pune, identify the temperature, "
         "and explain whether the conditions are suitable for outdoor exercise."
     )
-    plan = Planner(client, "gemini-3.5-flash-lite").create_plan(objective)
     summary = PlanExecutor(
         controller,
         Reflector(client, "gemini-3.5-flash-lite"),
         Replanner(client, "gemini-3.5-flash-lite"),
-    ).execute(plan)
+        GoalEvaluator(client, "gemini-3.5-flash-lite"),
+        planner=Planner(client, "gemini-3.5-flash-lite"),
+        limits=ExecutionLimits(),
+    ).run(objective)
 
     print(summary.model_dump_json(indent=2))
-    if not summary.all_tasks_completed:
-        raise RuntimeError("The plan did not complete all tasks.")
+    if summary.outcome is not GoalOutcome.SUCCESS:
+        raise RuntimeError(
+            "The objective was not evaluated as successful: "
+            f"{summary.termination_reason.value}: {summary.termination_message}"
+        )
 
 
 if __name__ == "__main__":

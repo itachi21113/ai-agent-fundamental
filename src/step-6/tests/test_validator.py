@@ -33,6 +33,22 @@ def test_validator_rejects_empty_plan() -> None:
         PlanValidator().validate(_plan())
 
 
+def test_validator_rejects_missing_success_criteria() -> None:
+    plan = _plan(_step("task")).model_copy(update={"success_criteria": []})
+
+    with pytest.raises(PlanValidationError, match="non-empty success criteria"):
+        PlanValidator().validate(plan)
+
+
+def test_validator_rejects_duplicate_success_criteria() -> None:
+    plan = _plan(_step("task")).model_copy(
+        update={"success_criteria": ["same", "same"]}
+    )
+
+    with pytest.raises(PlanValidationError, match="criteria must be unique"):
+        PlanValidator().validate(plan)
+
+
 def test_validator_rejects_duplicate_ids() -> None:
     with pytest.raises(PlanValidationError, match="unique"):
         PlanValidator().validate(_plan(_step("same"), _step("same")))

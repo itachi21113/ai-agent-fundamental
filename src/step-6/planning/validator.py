@@ -14,6 +14,16 @@ class PlanValidator:
 
     def validate(self, plan: ExecutionPlan) -> None:
         """Raise PlanValidationError when the plan cannot be safely executed."""
+        if not plan.goal.strip():
+            raise PlanValidationError("Execution plan goal must not be empty.")
+        if not plan.success_criteria or any(
+            not criterion.strip() for criterion in plan.success_criteria
+        ):
+            raise PlanValidationError(
+                "Execution plan must have non-empty success criteria."
+            )
+        if len(plan.success_criteria) != len(set(plan.success_criteria)):
+            raise PlanValidationError("Success criteria must be unique.")
         if not plan.steps:
             raise PlanValidationError("Execution plan must contain at least one task.")
 

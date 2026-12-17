@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class StructuredOutputModel(BaseModel):
@@ -60,23 +60,6 @@ class TaskState(BaseModel):
 
     task_id: str
     status: TaskStatus
+    attempt_count: int = Field(default=0, ge=0)
     result: str | None = None
     error: str | None = None
-
-
-class ExecutionSummary(BaseModel):
-    """Final task states and results for one plan execution."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    goal: str
-    success_criteria: list[str]
-    task_states: dict[str, TaskState]
-
-    @property
-    def all_tasks_completed(self) -> bool:
-        """Whether every planned task completed successfully."""
-        return all(
-            state.status is TaskStatus.COMPLETED
-            for state in self.task_states.values()
-        )

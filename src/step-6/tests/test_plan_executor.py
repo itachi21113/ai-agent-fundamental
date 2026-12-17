@@ -6,11 +6,20 @@ from typing import Any
 import pytest
 from google.genai import types
 
+from evaluation.goal_evaluator import GoalEvaluationError
 from execution.plan_executor import PlanExecutor
+from execution.config import ExecutionLimits
 from execution.task_tracker import TaskTracker
-from planning.planner import Planner
+from evaluation.schemas import GoalEvaluation, GoalOutcome
+from observability.events import (
+    ExecutionEvent,
+    ExecutionEventType,
+    FailureCategory,
+    TerminationReason,
+)
+from planning.planner import Planner, PlanningError
 from planning.replanner import ReplanningError
-from planning.schemas import ExecutionPlan, PlanStep, TaskStatus
+from planning.schemas import ExecutionPlan, PlanStep, TaskState, TaskStatus
 from reflection.reflector import ReflectionError
 from reflection.schemas import RecommendedAction, ReflectionResult
 
@@ -121,6 +130,52 @@ class FakePlannerClient:
         self.models = FakePlannerModels(response_text)
 
 
+class FailingPlanner:
+    def create_plan(self, objective: str) -> ExecutionPlan:
+        raise PlanningError("planning service unavailable")
+
+
+class FakeGoalEvaluator:
+    def __init__(self, result: GoalEvaluation | Exception | None = None) -> None:
+        self.result = result
+        self.calls: list[dict[str, object]] = []
+
+    def evaluate(
+        self,
+        objective: str,
+        success_criteria: list[str],
+        final_plan: ExecutionPlan,
+        task_states: dict[str, TaskState],
+        execution_history: list[ExecutionEvent],
+    ) -> GoalEvaluation:
+        self.calls.append(
+            {
+                "objective": objective,
+                "success_criteria": success_criteria,
+                "final_plan": final_plan,
+                "task_states": task_states,
+                "execution_history": execution_history,
+            }
+        )
+        if isinstance(self.result, Exception):
+            raise self.result
+        if self.result is not None:
+            return self.result
+        unresolved = [
+            task_id
+            for task_id, state in task_states.items()
+            if state.status is not TaskStatus.COMPLETED
+        ]
+        success = bool(task_states) and not unresolved
+        return GoalEvaluation(
+            outcome=GoalOutcome.SUCCESS if success else GoalOutcome.PARTIAL_SUCCESS,
+            reasoning_summary="Mocked objective evaluation.",
+            satisfied_criteria=success_criteria if success else [],
+            unsatisfied_criteria=[] if success else success_criteria,
+            remaining_work=unresolved,
+        )
+
+
 def _step(task_id: str, dependencies: list[str] | None = None) -> PlanStep:
     return PlanStep(
         id=task_id,
@@ -163,7 +218,9 @@ def test_executor_completes_only_reflected_successes_in_dependency_order() -> No
         ]
     )
 
-    summary = PlanExecutor(controller, reflector, FakeReplanner([])).execute(plan)
+    summary = PlanExecutor(
+        controller, reflector, FakeReplanner([]), FakeGoalEvaluator()
+    ).execute(plan)
 
     assert summary.all_tasks_completed
     assert [task.id for task in reflector.tasks] == [
@@ -193,7 +250,9 @@ def test_incomplete_result_replans_and_executes_corrective_task() -> None:
     )
     replanner = FakeReplanner([revised_plan])
 
-    final = PlanExecutor(controller, reflector, replanner).execute(original_plan)
+    final = PlanExecutor(
+        controller, reflector, replanner, FakeGoalEvaluator()
+    ).execute(original_plan)
 
     assert final.all_tasks_completed
     assert [step.id for step in reflector.tasks] == [
@@ -223,6 +282,7 @@ def test_execution_exception_is_reflected_and_can_trigger_replanning() -> None:
         controller,
         reflector,
         FakeReplanner([replacement]),
+        FakeGoalEvaluator(),
     ).execute(initial)
 
     assert summary.all_tasks_completed
@@ -238,7 +298,9 @@ def test_replanning_failure_ends_honestly_and_blocks_dependents() -> None:
     )
     replanner = FakeReplanner([ReplanningError("Gemini unavailable")])
 
-    summary = PlanExecutor(controller, reflector, replanner).execute(initial)
+    summary = PlanExecutor(
+        controller, reflector, replanner, FakeGoalEvaluator()
+    ).execute(initial)
 
     assert summary.task_states["research"].status is TaskStatus.FAILED
     assert "Gemini unavailable" in (summary.task_states["research"].error or "")
@@ -259,6 +321,7 @@ def test_invalid_revised_plan_is_rejected_without_further_execution() -> None:
         controller,
         reflector,
         FakeReplanner([invalid_plan]),
+        FakeGoalEvaluator(),
     ).execute(initial)
 
     assert summary.task_states["first"].status is TaskStatus.FAILED
@@ -283,6 +346,7 @@ def test_dependent_task_waits_until_its_prerequisite_passes_reflection() -> None
         controller,
         reflector,
         FakeReplanner([revised]),
+        FakeGoalEvaluator(),
     ).execute(initial)
 
     assert summary.all_tasks_completed
@@ -301,6 +365,7 @@ def test_reflection_failure_marks_task_failed_not_completed() -> None:
         controller,
         reflector,
         FakeReplanner([]),
+        FakeGoalEvaluator(),
     ).execute(_plan(_step("task")))
 
     assert summary.task_states["task"].status is TaskStatus.FAILED
@@ -310,12 +375,13 @@ def test_reflection_failure_marks_task_failed_not_completed() -> None:
 
 
 def test_replanning_limit_prevents_unbounded_corrective_cycles() -> None:
-    initial = _plan(_step("task"))
-    controller = FakeAgentController(["bad", "still bad"])
+    initial = _plan(_step("task"), _step("independent"))
+    controller = FakeAgentController(["bad", "still bad", "independent result"])
     reflector = FakeReflector(
         [
             _reflection(False, RecommendedAction.REPLAN, "Incomplete."),
             _reflection(False, RecommendedAction.REPLAN, "Still incomplete."),
+            _reflection(True, RecommendedAction.CONTINUE),
         ]
     )
 
@@ -323,14 +389,16 @@ def test_replanning_limit_prevents_unbounded_corrective_cycles() -> None:
         controller,
         reflector,
         FakeReplanner([initial]),
-        max_replanning_attempts=1,
+        FakeGoalEvaluator(),
+        limits=ExecutionLimits(max_replanning_attempts=1),
     ).execute(initial)
 
     assert summary.task_states["task"].status is TaskStatus.FAILED
     assert "maximum replanning attempts (1) reached" in (
         summary.task_states["task"].error or ""
     )
-    assert len(controller.requests) == 2
+    assert summary.task_states["independent"].status is TaskStatus.COMPLETED
+    assert len(controller.requests) == 3
     assert not summary.all_tasks_completed
 
 
@@ -345,6 +413,7 @@ def test_executor_blocks_tasks_if_no_ready_task_remains(
         controller,
         reflector,
         FakeReplanner([]),
+        FakeGoalEvaluator(),
     ).execute(_plan(_step("first"), _step("second", ["first"])))
 
     assert not controller.requests
@@ -368,9 +437,6 @@ def test_mocked_planning_to_reflected_execution_workflow() -> None:
         'and temperature","completion_criteria":"Includes current conditions '
         'and temperature","dependencies":[]}]}'
     )
-    plan = Planner(FakePlannerClient(generated_plan), "test-model").create_plan(
-        objective
-    )
     controller = FakeAgentController(["Pune is 20 C and overcast."])
     reflector = FakeReflector([_reflection(True, RecommendedAction.CONTINUE)])
 
@@ -378,8 +444,252 @@ def test_mocked_planning_to_reflected_execution_workflow() -> None:
         controller,
         reflector,
         FakeReplanner([]),
-    ).execute(plan)
+        FakeGoalEvaluator(),
+        planner=Planner(FakePlannerClient(generated_plan), "test-model"),
+    ).run(objective)
 
     assert summary.all_tasks_completed
     assert summary.task_states["weather"].result == "Pune is 20 C and overcast."
     assert "Pune" in controller.requests[0]
+    assert summary.outcome is GoalOutcome.SUCCESS
+    assert summary.termination_reason is TerminationReason.GOAL_EVALUATED
+
+
+def test_completed_tasks_do_not_override_unsuccessful_goal_evaluation() -> None:
+    plan = _plan(_step("task"))
+    evaluator = FakeGoalEvaluator(
+        GoalEvaluation(
+            outcome=GoalOutcome.PARTIAL_SUCCESS,
+            reasoning_summary="The task completed, but the objective is not fully met.",
+            satisfied_criteria=[],
+            unsatisfied_criteria=plan.success_criteria,
+            remaining_work=["Verify the objective's outcome."],
+        )
+    )
+    summary = PlanExecutor(
+        FakeAgentController(["task result"]),
+        FakeReflector([_reflection(True, RecommendedAction.CONTINUE)]),
+        FakeReplanner([]),
+        evaluator,
+    ).execute(plan)
+
+    assert summary.all_tasks_completed
+    assert summary.outcome is GoalOutcome.PARTIAL_SUCCESS
+    assert summary.goal_evaluation is not None
+    assert summary.termination_reason is TerminationReason.GOAL_EVALUATED
+
+
+def test_execution_events_capture_the_complete_success_lifecycle() -> None:
+    summary = PlanExecutor(
+        FakeAgentController(["verified"]),
+        FakeReflector([_reflection(True, RecommendedAction.CONTINUE)]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+    ).execute(_plan(_step("task")))
+
+    event_types = [event.event_type for event in summary.execution_history]
+    assert event_types == [
+        ExecutionEventType.EXECUTION_STARTED,
+        ExecutionEventType.PLAN_CREATED,
+        ExecutionEventType.PLAN_VALIDATED,
+        ExecutionEventType.TASK_STARTED,
+        ExecutionEventType.TASK_EXECUTED,
+        ExecutionEventType.TASK_REFLECTED,
+        ExecutionEventType.TASK_COMPLETED,
+        ExecutionEventType.GOAL_EVALUATED,
+        ExecutionEventType.EXECUTION_TERMINATED,
+    ]
+    assert {event.execution_id for event in summary.execution_history} == {
+        summary.execution_id
+    }
+
+
+def test_goal_evaluation_failure_is_recorded_and_reported() -> None:
+    summary = PlanExecutor(
+        FakeAgentController(["verified"]),
+        FakeReflector([_reflection(True, RecommendedAction.CONTINUE)]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(GoalEvaluationError("Gemini returned invalid evaluation.")),
+    ).execute(_plan(_step("task")))
+
+    assert summary.outcome is GoalOutcome.FAILURE
+    assert summary.goal_evaluation is None
+    assert summary.termination_reason is TerminationReason.GOAL_EVALUATION_FAILED
+    assert summary.failure_category is FailureCategory.GOAL_EVALUATION_FAILURE
+    assert any(
+        event.event_type is ExecutionEventType.GOAL_EVALUATION_FAILED
+        for event in summary.execution_history
+    )
+
+
+def test_task_attempt_limit_prevents_unbounded_retries() -> None:
+    initial = _plan(
+        _step("task"),
+        _step("dependent", ["task"]),
+        _step("independent"),
+    )
+    controller = FakeAgentController(["incomplete", "independent result"])
+    reflector = FakeReflector(
+        [
+            _reflection(False, RecommendedAction.REPLAN, "Incomplete."),
+            _reflection(True, RecommendedAction.CONTINUE),
+        ]
+    )
+    summary = PlanExecutor(
+        controller,
+        reflector,
+        FakeReplanner([initial]),
+        FakeGoalEvaluator(),
+        limits=ExecutionLimits(max_task_attempts=1),
+    ).execute(initial)
+
+    assert len(controller.requests) == 2
+    assert summary.task_states["task"].attempt_count == 1
+    assert summary.task_states["task"].status is TaskStatus.FAILED
+    assert summary.task_states["dependent"].status is TaskStatus.BLOCKED
+    assert summary.task_states["independent"].status is TaskStatus.COMPLETED
+    assert summary.termination_reason is TerminationReason.EXECUTION_LIMIT_REACHED
+    assert summary.failure_category is FailureCategory.EXECUTION_LIMIT_EXCEEDED
+
+
+def test_reflection_cycle_limit_blocks_unstarted_tasks() -> None:
+    controller = FakeAgentController(["first"])
+    summary = PlanExecutor(
+        controller,
+        FakeReflector([_reflection(True, RecommendedAction.CONTINUE)]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+        limits=ExecutionLimits(max_reflection_cycles=1),
+    ).execute(_plan(_step("first"), _step("second")))
+
+    assert len(controller.requests) == 1
+    assert summary.task_states["first"].status is TaskStatus.COMPLETED
+    assert summary.task_states["second"].status is TaskStatus.BLOCKED
+    assert summary.termination_reason is TerminationReason.EXECUTION_LIMIT_REACHED
+
+
+def test_duration_limit_stops_before_starting_a_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timestamps = iter([10.0, 12.0, 13.0])
+    monkeypatch.setattr(
+        "execution.plan_executor.time.monotonic",
+        lambda: next(timestamps),
+    )
+    controller = FakeAgentController([])
+    summary = PlanExecutor(
+        controller,
+        FakeReflector([]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+        limits=ExecutionLimits(max_execution_duration_seconds=1.0),
+    ).execute(_plan(_step("task")))
+
+    assert controller.requests == []
+    assert summary.task_states["task"].status is TaskStatus.BLOCKED
+    assert summary.termination_reason is TerminationReason.EXECUTION_LIMIT_REACHED
+
+
+def test_duration_limit_is_checked_after_corrective_replanning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timestamps = iter([10.0, 10.1, 10.2, 10.3, 12.0, 13.0])
+    monkeypatch.setattr(
+        "execution.plan_executor.time.monotonic",
+        lambda: next(timestamps),
+    )
+    initial = _plan(_step("task"), _step("dependent", ["task"]))
+    summary = PlanExecutor(
+        FakeAgentController(["incomplete"]),
+        FakeReflector([_reflection(False, RecommendedAction.REPLAN, "Incomplete.")]),
+        FakeReplanner([_plan(_step("task"), _step("dependent", ["task"]))]),
+        FakeGoalEvaluator(),
+        limits=ExecutionLimits(max_execution_duration_seconds=1.0),
+    ).execute(initial)
+
+    assert summary.task_states["task"].status is TaskStatus.FAILED
+    assert summary.task_states["dependent"].status is TaskStatus.BLOCKED
+    assert summary.termination_reason is TerminationReason.EXECUTION_LIMIT_REACHED
+
+
+def test_initial_planning_failure_returns_structured_summary() -> None:
+    summary = PlanExecutor(
+        FakeAgentController([]),
+        FakeReflector([]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+        planner=FailingPlanner(),
+    ).run("A valid objective")
+
+    assert summary.outcome is GoalOutcome.FAILURE
+    assert summary.termination_reason is TerminationReason.INITIAL_PLANNING_FAILED
+    assert summary.failure_category is FailureCategory.MODEL_API_FAILURE
+    assert any(
+        event.event_type is ExecutionEventType.PLANNING_FAILED
+        for event in summary.execution_history
+    )
+
+
+def test_empty_objective_is_rejected_without_planning() -> None:
+    planner = FailingPlanner()
+    summary = PlanExecutor(
+        FakeAgentController([]),
+        FakeReflector([]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+        planner=planner,
+    ).run("  ")
+
+    assert summary.termination_reason is TerminationReason.INVALID_OBJECTIVE
+    assert summary.failure_category is FailureCategory.INVALID_OBJECTIVE
+    assert not any(
+        event.event_type is ExecutionEventType.PLANNING_FAILED
+        for event in summary.execution_history
+    )
+
+
+def test_internal_executor_error_fails_running_and_blocks_pending_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_before_controller(
+        _plan: ExecutionPlan,
+        _step: PlanStep,
+        _tracker: TaskTracker,
+    ) -> str:
+        raise RuntimeError("request construction failed")
+
+    monkeypatch.setattr(
+        PlanExecutor,
+        "_build_task_request",
+        staticmethod(fail_before_controller),
+    )
+    summary = PlanExecutor(
+        FakeAgentController([]),
+        FakeReflector([]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+    ).execute(_plan(_step("first"), _step("dependent", ["first"])))
+
+    assert summary.task_states["first"].status is TaskStatus.FAILED
+    assert summary.task_states["dependent"].status is TaskStatus.BLOCKED
+    assert summary.termination_reason is TerminationReason.INTERNAL_ERROR
+    assert summary.failure_category is FailureCategory.INTERNAL_APPLICATION_ERROR
+    assert any(
+        event.event_type is ExecutionEventType.INTERNAL_ERROR
+        for event in summary.execution_history
+    )
+
+
+def test_initial_plan_validation_failure_returns_failure_summary() -> None:
+    invalid = _plan(_step("task", ["missing"]))
+    summary = PlanExecutor(
+        FakeAgentController([]),
+        FakeReflector([]),
+        FakeReplanner([]),
+        FakeGoalEvaluator(),
+    ).execute(invalid)
+
+    assert summary.task_states == {}
+    assert summary.outcome is GoalOutcome.FAILURE
+    assert summary.termination_reason is TerminationReason.INITIAL_PLAN_INVALID
+    assert summary.failure_category is FailureCategory.PLAN_VALIDATION_FAILURE

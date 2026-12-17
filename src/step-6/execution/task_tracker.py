@@ -78,6 +78,7 @@ class TaskTracker:
             )
         state.result = None
         state.error = None
+        state.attempt_count += 1
         state.status = TaskStatus.RUNNING
 
     def complete_task(self, task_id: str, result: str) -> None:
@@ -109,6 +110,16 @@ class TaskTracker:
             )
         state.error = reason
         state.status = TaskStatus.BLOCKED
+
+    def fail_pending_task(self, task_id: str, error: str) -> None:
+        """Fail a task that cannot start because its execution limit was reached."""
+        state = self._get_internal_state(task_id)
+        if state.status is not TaskStatus.PENDING:
+            raise InvalidTaskTransitionError(
+                f"Task '{task_id}' cannot fail from {state.status.value}."
+            )
+        state.error = error
+        state.status = TaskStatus.FAILED
 
     def block_tasks_with_failed_dependencies(self) -> int:
         """Block pending tasks whose prerequisites have failed or been blocked."""
@@ -151,6 +162,17 @@ class TaskTracker:
             )
         state.error = f"{state.error}; Recovery failed: {error}"
 
+    def fail_running_tasks(self, error: str) -> list[str]:
+        """Fail any active task after an unrecoverable executor error."""
+        running_ids = [
+            task_id
+            for task_id, state in self._states.items()
+            if state.status is TaskStatus.RUNNING
+        ]
+        for task_id in running_ids:
+            self.fail_task(task_id, error)
+        return running_ids
+
     def reconcile_plan(self, revised_plan: ExecutionPlan) -> None:
         """Replace plan steps while preserving all successfully completed state."""
         PlanValidator().validate(revised_plan)
@@ -184,6 +206,7 @@ class TaskTracker:
                 new_states[step.id] = TaskState(
                     task_id=step.id,
                     status=TaskStatus.PENDING,
+                    attempt_count=previous.attempt_count,
                     result=previous.result,
                     error=previous.error,
                 )

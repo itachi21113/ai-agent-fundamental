@@ -15,8 +15,10 @@ method; Step 6 does not implement tool calling.
 - `ExecutionPlan` contains the overall goal, success criteria, and task list.
 - `TaskStatus` and `TaskState` are runtime-only types. Tracker-created states
   begin at `PENDING`; Gemini is not asked to generate statuses.
-- `ExecutionSummary` returns the goal, success criteria, final task states, and
-  each successful result.
+- `ExecutionSummary` (in `execution.schemas`) returns the original objective,
+  final plan, task states, overall outcome, termination details, and execution
+  events. Its `all_tasks_completed` property describes task completion only;
+  it does not imply overall objective success.
 - `Planner` requests JSON structured as `ExecutionPlan` and validates the
   response locally with Pydantic.
 - `PlanValidator` deterministically checks task IDs, dependencies, and cycles.
@@ -44,9 +46,9 @@ sent to the Reflector. Failed work is never used as a completed dependency.
 
 ## Validation and lifecycle
 
-Plan validation rejects an empty step list, blank or duplicate task IDs,
-unknown/self/duplicate dependency references, and cycles. A depth-first graph
-walk detects circular dependencies.
+Plan validation rejects an empty step list, blank goal or criteria, duplicate
+criteria, blank or duplicate task IDs, unknown/self/duplicate dependency
+references, and cycles. A depth-first graph walk detects circular dependencies.
 
 Allowed transitions are `PENDING -> RUNNING -> COMPLETED|FAILED` and
 `PENDING -> BLOCKED`. A task cannot start until every dependency is completed.
@@ -67,10 +69,16 @@ active-plan tasks passed reflection; it is not a separate overall-goal assessor.
 - Invalid plans raise `PlanValidationError` before the executor delegates work.
 - Reflection failures and unrecoverable controller outcomes are recorded as
   failed; dependent tasks are blocked, and independent tasks can continue.
-- Replanning is bounded by a configurable attempt limit. Invalid plans or
-  reconciliation conflicts are not applied and stop further execution.
+- Task attempts, replanning attempts, reflection cycles, and elapsed execution
+  time are bounded by `ExecutionLimits`. Invalid plans or reconciliation
+  conflicts are not applied and stop further execution.
+- The final `GoalEvaluator` assesses the original objective and success
+  criteria separately from task reflection. Task completion is not proof of
+  objective success.
+- Structured lifecycle events are logged and retained in the in-memory
+  `ExecutionSummary`.
 - Task state and results exist only in memory for one execution.
-- There is no parallel execution, persistent state, or overall-goal evaluator.
+- There is no parallel execution or persistent state.
 - The practical demo requires a configured `GEMINI_API_KEY` and available
   existing tools/services. It calls Gemini for both plan generation and task
   execution.

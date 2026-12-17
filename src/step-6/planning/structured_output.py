@@ -37,6 +37,10 @@ class GeminiClient(Protocol):
 class StructuredOutputError(RuntimeError):
     """Raised when Gemini cannot return locally valid structured JSON."""
 
+    def __init__(self, message: str, *, failure_category: str) -> None:
+        self.failure_category = failure_category
+        super().__init__(message)
+
 
 def generate_structured_output(
     client: GeminiClient,
@@ -54,13 +58,15 @@ def generate_structured_output(
         response = _generate_content(client, model, prompt, config)
     except errors.APIError as exc:
         raise StructuredOutputError(
-            f"Gemini failed to generate {response_label}."
+            f"Gemini failed to generate {response_label}.",
+            failure_category="MODEL_API_FAILURE",
         ) from exc
 
     response_text = response.text
     if response_text is None or not response_text.strip():
         raise StructuredOutputError(
-            f"Gemini returned an empty {response_label}."
+            f"Gemini returned an empty {response_label}.",
+            failure_category="INVALID_STRUCTURED_RESPONSE",
         )
 
     try:
@@ -68,7 +74,8 @@ def generate_structured_output(
     except ValidationError as exc:
         raise StructuredOutputError(
             f"Gemini returned JSON that does not match the "
-            f"{response_label} schema."
+            f"{response_label} schema.",
+            failure_category="INVALID_STRUCTURED_RESPONSE",
         ) from exc
 
 

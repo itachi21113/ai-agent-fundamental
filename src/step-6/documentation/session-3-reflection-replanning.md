@@ -70,7 +70,9 @@ replanning limit leaves the outcome failed rather than treating it as success.
 Independent work can continue after a task-level failure; when recovery itself
 fails, remaining pending work is blocked and execution stops.
 
-`max_replanning_attempts` is configurable on `PlanExecutor` and defaults to 3.
+Replanning attempts are configured through the centralized `ExecutionLimits`
+model and default to 3. Task attempt counts survive plan reconciliation, so
+corrective plans cannot reset the retry budget.
 The tracker rejects reconciliation while any task is `RUNNING`; completed
 tasks cannot be removed or changed in a revised plan. The manager also prevents
 the original goal or success criteria from changing.
@@ -106,17 +108,17 @@ Final verification for this implementation: `uv run pytest -q` completed with
 250 passed; `uv run pyright src/step-6` completed with 0 errors, 0 warnings, and
 0 informations.
 
-## Limitations and Session 4
+## Limitations
 
-- Reflection evaluates returned evidence but is not a formal proof or an
-  independent overall-objective evaluator. The summary retains the original
-  success criteria and reports task states; it does not claim that every
-  criterion has been independently proven.
+- Reflection evaluates returned evidence but is not a formal proof. The
+  separate Session 4 `GoalEvaluator` assesses the original objective and
+  criteria; its judgment is not an independent verification of external facts.
 - Plans, results, and execution history are in memory for the current run only.
 - Replanning is sequential and bounded. There is no parallel work, durable
-  recovery, cross-session memory, or advanced evaluator.
+  recovery, or cross-session memory.
 - A failed reflection is recorded as task failure rather than retried
   automatically.
 
-Session 4 can add stronger execution limits, reliability controls, and
-overall-objective assessment without changing TaskTracker's single-owner role.
+For execution limits, final objective evaluation, structured events, and the
+current complete lifecycle, see
+[Session 4 integration and reliability](./session-4-integration-reliability.md).
